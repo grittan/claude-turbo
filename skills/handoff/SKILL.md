@@ -1,6 +1,6 @@
 ---
 name: handoff
-description: Automatically invoke when context usage approaches 60%, at a major milestone, or before switching tasks. Writes a compact .claude-turbo-handoff.md checkpoint and ALWAYS asks the user for permission before /clear.
+description: Save a compact .claude-turbo-handoff.md checkpoint at ~60% context or milestones and ALWAYS ask before /clear.
 ---
 # Zero-Loss Session Handoff (Always Ask Before /clear)
 

@@ -165,7 +165,7 @@ export function startDashboardServer(options = {}) {
         sendJson(res, 200, {
           ok: true,
           service: "claude-turbo-ui",
-          version: "1.6.0",
+          version: "1.6.1",
           port: actualPort,
         });
         return;

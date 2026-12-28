@@ -1,5 +1,5 @@
 {
-  "description": "claude-turbo v1.3 lifecycle hooks for token reduction, secret & safety protection, Grep & duplicate-read guards, smart command compression, automatic workflow routing, session orientation, and compaction preservation.",
+  "description": "claude-turbo v1.6 lifecycle hooks for token reduction, secret & safety protection, Grep & duplicate-read guards, smart command compression, saved-log queries, automatic workflow routing, cross-session memory, and compaction preservation.",
   "hooks": {
     "SessionStart": [
       {

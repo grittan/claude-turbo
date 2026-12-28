@@ -8,6 +8,7 @@ import { runBloatAudit } from "../lib/bloat-auditor.mjs";
 import { classifyCommand, compressOutput } from "../lib/cmd-compress.mjs";
 import { buildGitBrief, buildImpactMap, buildRepoMap, extractOutline, findAndReadSymbols, formatOutline, readBatchSymbols, readSymbolSlice, smartSearch } from "../lib/code-analyzer.mjs";
 import { PLUGIN_ROOT, readTotals } from "../lib/config.mjs";
+import { loadGitignoreMatcher } from "../lib/ignore.mjs";
 import { querySavedLog, summarizeLogErrors } from "../lib/log-search.mjs";
 import { addProjectNote, formatProjectMemoryLine, readProjectMemory, recordEditedFile, recordVerifiedCommand } from "../lib/project-memory.mjs";
 import { optimizePrompt } from "../lib/prompt-optimizer.mjs";
@@ -765,7 +766,7 @@ describe("usage-scanner & Web Dashboard UI server", () => {
       const snapRes = await fetch(`${url}/api/snapshot`);
       const snap = await snapRes.json();
       assert.equal(snap.hasRealData, true);
-      assert.equal(snap.version, "1.6.0");
+      assert.equal(snap.version, "1.6.1");
       assert.equal(snap.mode, "balanced");
       assert.ok(snap.promptCache && typeof snap.promptCache.status === "string");
       assert.ok(snap.plainSummary && typeof snap.plainSummary.text === "string");
@@ -813,12 +814,12 @@ describe("usage-scanner & Web Dashboard UI server", () => {
       // Verify /api/doctor & /api/audit endpoints
       const docRes = await fetch(`${url}/api/doctor`);
       const doc = await docRes.json();
-      assert.equal(doc.version, "1.6.0");
+      assert.equal(doc.version, "1.6.1");
       assert.ok(Array.isArray(doc.checks) && doc.checks.length >= 6);
 
       const auditRes = await fetch(`${url}/api/audit?demo=1`);
       const auditBody = await auditRes.json();
-      assert.equal(auditBody.version, "1.6.0");
+      assert.equal(auditBody.version, "1.6.1");
       assert.ok(auditBody.baselineTokens > 0);
       assert.ok(Array.isArray(auditBody.recommendations) && auditBody.recommendations.length > 0);
 
@@ -892,6 +893,7 @@ describe("usage-scanner & Web Dashboard UI server", () => {
       const demoRes = await fetch(`${url}/api/demo`);
       const demo = await demoRes.json();
       assert.equal(demo.isDemo, true);
+      assert.equal(demo.budget.plan, "pro", "demo snapshot must declare budget.plan explicitly");
       assert.ok(demo.burnRate && demo.topProjects.length > 0 && demo.insights.length > 0);
 
       const budgetRes = await fetch(`${url}/api/budget`, {
@@ -1009,7 +1011,7 @@ describe("v1.6.0 features: Bloat Auditor, Prompt-Cache TTL, Saved-Log Query, Ext
     );
 
     const rep = runBloatAudit({ claudeDir: fakeClaude, homeDir: fakeHome, projectDir: projDir, includeDesktop: false });
-    assert.equal(rep.version, "1.6.0");
+    assert.equal(rep.version, "1.6.1");
     assert.ok(rep.baselineTokens > 1500, "should sum bloated CLAUDE.md + MCP servers + skills + agents");
     const lens = rep.mcpServers.find((m) => m.name === "code-lens");
     const jira = rep.mcpServers.find((m) => m.name === "dormant-jira");
@@ -1160,5 +1162,62 @@ describe("v1.6.0 features: Bloat Auditor, Prompt-Cache TTL, Saved-Log Query, Ext
       if (prevState === undefined) delete process.env.CLAUDE_TURBO_STATE_DIR;
       else process.env.CLAUDE_TURBO_STATE_DIR = prevState;
     }
+  });
+
+  test("v1.6.1 audit hardening: shell cat .env secret guard, dirOnly gitignore, multi-line arrow endLine & idle cache expiry", () => {
+    // 1. Shell cat/head .env must ask confirmation via secretGuard (while .env.example passes)
+    const hookScript = path.join(PLUGIN_ROOT, "hooks", "pre-tool-guard.mjs");
+    const env = { ...process.env, CLAUDE_TURBO_STATE_DIR: path.join(tmpRoot, "hardening-state") };
+    const rCatEnv = spawnSync(process.execPath, [hookScript], {
+      input: JSON.stringify({ tool_name: "Bash", tool_input: { command: "cat .env" } }),
+      encoding: "utf8",
+      env,
+    });
+    assert.equal(JSON.parse(rCatEnv.stdout).hookSpecificOutput.permissionDecision, "ask");
+
+    const rCatExample = spawnSync(process.execPath, [hookScript], {
+      input: JSON.stringify({ tool_name: "Bash", tool_input: { command: "cat .env.example" } }),
+      encoding: "utf8",
+      env,
+    });
+    assert.equal(rCatExample.stdout.trim(), "", ".env.example must pass cleanly");
+
+    // 2. .gitignore dirOnly pattern (`logs/`) must ignore directory/children but NOT a plain file named `logs`
+    const giRepo = path.join(tmpRoot, "gi-repo");
+    fs.mkdirSync(giRepo, { recursive: true });
+    fs.writeFileSync(path.join(giRepo, ".gitignore"), "logs/\n");
+    const isIgnored = loadGitignoreMatcher(giRepo);
+    assert.equal(isIgnored("logs", true), true);
+    assert.equal(isIgnored("logs/app.log", false), true);
+    assert.equal(isIgnored("logs", false), false, "dirOnly pattern must not ignore a regular file named logs");
+
+    // 3. Multi-line JS/TS arrow function captures full block endLine
+    const arrowSrc = [
+      "export const computeScore = (",
+      "  a: number,",
+      "  b: number",
+      ") => {",
+      "  const sum = a + b;",
+      "  return sum * 2;",
+      "};",
+    ].join("\n");
+    const out = extractOutline(arrowSrc, "score.ts");
+    const sym = out.symbols.find((s) => s.name === "computeScore");
+    assert.ok(sym);
+    assert.equal(sym.endLine, 7);
+
+    // 4. Idle statusLine updatedAt refresh must NOT keep an expired prompt cache falsely warm
+    const now = Date.UTC(2026, 11, 28, 12, 0, 0);
+    const cacheInfo = computePromptCacheTelemetry(
+      [],
+      now,
+      {
+        updatedAt: new Date(now - 5_000).toISOString(), // statusLine pinged 5s ago
+        last_turn_ms: now - 10 * 60_000,                // actual last turn was 10m ago (>5m TTL)
+        cache_ttl_ms: 300_000,
+        context_window: { used_percentage: 40, context_window_size: 200_000 },
+      }
+    );
+    assert.equal(cacheInfo.status, "cold", "expired last_turn_ms must report cold despite fresh updatedAt");
   });
 });

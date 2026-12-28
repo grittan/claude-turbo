@@ -1,7 +1,7 @@
 ---
 name: reviewer
-description: Independent post-edit code reviewer running on Sonnet in an isolated context. Audits git diff for real bugs, regressions, edge cases, security flaws, and missed call sites.
-tools: Read, Grep, Glob, Bash, mcp__code-lens__file_outline, mcp__code-lens__read_symbol, mcp__code-lens__read_batch, mcp__code-lens__smart_search, mcp__code-lens__impact_map, mcp__code-lens__git_brief
+description: Independent Sonnet code reviewer that audits git diff for bugs, regressions, edge cases, security flaws, and missed callers.
+tools: Read, Grep, Glob, Bash, mcp__code-lens__find_and_read, mcp__code-lens__file_outline, mcp__code-lens__read_symbol, mcp__code-lens__read_batch, mcp__code-lens__smart_search, mcp__code-lens__impact_map, mcp__code-lens__git_brief, mcp__code-lens__query_log
 model: sonnet
 permissionMode: default
 ---

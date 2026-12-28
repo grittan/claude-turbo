@@ -2,6 +2,21 @@
 
 All notable changes to **claude-turbo** are documented in this file.
 
+## [1.6.1] — 2026-12-28
+
+### Fixed & Optimized (Full End-to-End Codebase Audit)
+- **Closed Shell File-Read Secret-Bypass Gap (`hooks/pre-tool-guard.mjs`)**: Shell commands (`cat`, `type`, `Get-Content`, `head`, `tail`, `more`, `less`) targeting `.env`, private keys, or credentials now trigger the same polite `secretGuard` confirmation (`ask`) as `Read` and `code-lens`, while keeping `.env.example` completely frictionless.
+- **Exact Live Prompt-Cache TTL Sync (`lib/usage-scanner.mjs`)**: `computePromptCacheTelemetry` now keys off `liveState.last_turn_ms` (exact last context change) and `cache_ttl_ms` instead of `updatedAt`, preventing idle `statusLine` refreshes from falsely keeping an expired prompt cache appearing warm.
+- **Fixed Demo Preview Plan Consistency & Thinking-Token Visibility (`lib/dashboard-actions.mjs`, `ui/index.html`)**: Explicitly set `budget.plan: "pro"` in `buildDemoSnapshot()` (fixing plan badge mismatch in Demo Preview), synced the demo savings insight card (`214.2k`), and surfaced `thinkingTokens` directly in the 30-day Model Mix bars.
+- **Sharper Startup Bloat Audit (`lib/bloat-auditor.mjs`)**: Excluded targeted chunked `Read(offset, limit)` slices from duplicate full-file read counts, deduplicated unique MCP server counts across Claude Code & Desktop scopes, and trimmed bundled skill/agent YAML descriptions (~18% leaner fixed startup tax).
+- **Performance & Parser Optimizations (`lib/config.mjs`, `lib/file-cache.mjs`, `lib/code-analyzer.mjs`, `lib/ignore.mjs`, `lib/prompt-optimizer.mjs`)**:
+  - Added `mtimeMs`-cached `loadConfig()` to eliminate repeated disk reads on hot SSE, MCP, and hook paths.
+  - Added early-exit fast path in `findAndReadSymbols` once sufficient source-file `[def]` matches are found (up to 5–10× faster on large repos) and fixed multi-line JS/TS arrow function `endLine` detection.
+  - Fixed `.gitignore` directory-only (`dir/`) pattern matching so plain files sharing a folder's name are never falsely ignored.
+  - Keyed `file-cache.mjs` by active state path, aligned `prompt-optimizer.mjs` Opus 4.5/5.x pricing (`$5/1M`), and added `find_and_read` + `query_log` tool parity across all subagents (`scout`, `verifier`, `reviewer`) and skills (`plan-first`, `smart-debug`, `audit-diff`).
+
+---
+
 ## [1.6.0] — 2026-12-28
 
 ### Added

@@ -1,7 +1,7 @@
 ---
 name: verifier
-description: Runs tests, typechecks, linters, or builds in an isolated Haiku context and returns only failing items, root causes, and exact file:line culprits without flooding the main session.
-tools: Bash, Read, Grep, Glob
+description: Runs tests, typechecks, linters, or builds on Haiku and returns only failing items, root causes, and exact file:line culprits.
+tools: Bash, Read, Grep, Glob, mcp__code-lens__query_log
 model: haiku
 permissionMode: default
 ---

@@ -1,13 +1,13 @@
 @echo off
 title Uninstall Claude Turbo
 echo.
-echo ========================================================
-echo   Uninstall claude-turbo from Claude Code (Global)
-echo ========================================================
+echo ==================================================================
+echo   Uninstall claude-turbo (Claude Code + Claude Desktop)
+echo ==================================================================
 echo.
 echo This removes claude-turbo hooks, statusLine, code-lens MCP,
-echo subagents, skills, and the claude-turbo block in CLAUDE.md.
-echo Your own Claude Code settings and rules stay untouched.
+echo Claude Desktop MCP App entry, subagents, skills, and CLAUDE.md block.
+echo Your own settings, rules, and other MCP servers stay untouched.
 echo.
 set /p CONFIRM="Proceed with uninstall? (Y/N): "
 if /I not "%CONFIRM%"=="Y" (

@@ -352,22 +352,36 @@ function handleBash(toolInput, cwd, cfg) {
     }
   }
 
-  // 2. Standalone single-file cat/type dump guard (ONLY simple non-piped/non-redirected dumps on noisy or >500-line files)
+  // 2. Shell file-read guard: protect sensitive files (.env/keys) via cat/type/head/tail AND block huge/noisy raw dumps
   const readCfg = cfg.readGuard || {};
-  if (readCfg.enabled !== false && !/[|;&><`$\n\r()]/.test(trimmed)) {
-    const catMatch = trimmed.match(/^(?:cat|type|Get-Content)\s+(?:"([^"]+)"|'([^']+)'|(\S+))\s*$/i);
-    if (catMatch) {
-      const targetRel = (catMatch[1] || catMatch[2] || catMatch[3] || "").trim();
-      if (targetRel && !targetRel.startsWith("-")) {
-        const noisyCheck = isNoisyFile(targetRel);
-        const resolved = path.isAbsolute(targetRel) ? targetRel : path.resolve(cwd || process.cwd(), targetRel);
+  if (!/[|;&><`$\n\r()]/.test(trimmed)) {
+    const fileDumpMatch = trimmed.match(/^(?:cat|type|Get-Content|head|tail|more|less)\s+(?:(?:-\S+\s+)*)?(?:"([^"]+)"|'([^']+)'|(\S+))\s*$/i);
+    const dumpTarget = fileDumpMatch ? (fileDumpMatch[1] || fileDumpMatch[2] || fileDumpMatch[3] || "").trim() : "";
+    if (dumpTarget && !dumpTarget.startsWith("-")) {
+      if (secGuard.enabled !== false && secGuard.protectSensitiveFiles !== false) {
+        const sens = checkSensitiveFilePath(dumpTarget);
+        if (sens.sensitive) {
+          respond({
+            hookEventName: "PreToolUse",
+            permissionDecision: "ask",
+            permissionDecisionReason:
+              `[claude-turbo secret guard] Confirm reading ${sens.reason} via shell into model context (tip: inspect .env.example instead).`,
+          });
+          return;
+        }
+      }
+
+      const isRawDump = /^(?:cat|type|Get-Content)\s+(?:"([^"]+)"|'([^']+)'|(\S+))\s*$/i.test(trimmed);
+      if (readCfg.enabled !== false && isRawDump) {
+        const noisyCheck = isNoisyFile(dumpTarget);
+        const resolved = path.isAbsolute(dumpTarget) ? dumpTarget : path.resolve(cwd || process.cwd(), dumpTarget);
         if (noisyCheck.noisy) {
-          recordMetric({ kind: "bash_cat_blocked", file: path.basename(targetRel), savedTokens: 4000 });
+          recordMetric({ kind: "bash_cat_blocked", file: path.basename(dumpTarget), savedTokens: 4000 });
           respond({
             hookEventName: "PreToolUse",
             permissionDecision: "deny",
             permissionDecisionReason:
-              `[claude-turbo] Blocked raw '${catMatch[0].split(" ")[0]}' dump of ${noisyCheck.reason}. Use code-lens smart_search or Read(offset, limit) instead.`,
+              `[claude-turbo] Blocked raw '${trimmed.split(" ")[0]}' dump of ${noisyCheck.reason}. Use code-lens smart_search or Read(offset, limit) instead.`,
           });
           return;
         }
@@ -376,12 +390,12 @@ function handleBash(toolInput, cwd, cfg) {
             const stat = fs.statSync(resolved);
             if (stat.isFile() && stat.size > 35_000) {
               const estTok = estimateTokens(stat.size);
-              recordMetric({ kind: "bash_cat_blocked", file: path.basename(targetRel), savedTokens: estTok });
+              recordMetric({ kind: "bash_cat_blocked", file: path.basename(dumpTarget), savedTokens: estTok });
               respond({
                 hookEventName: "PreToolUse",
                 permissionDecision: "deny",
                 permissionDecisionReason:
-                  `[claude-turbo] Blocked raw shell dump of large file ${path.basename(targetRel)} (~${estTok} tokens). ` +
+                  `[claude-turbo] Blocked raw shell dump of large file ${path.basename(dumpTarget)} (~${estTok} tokens). ` +
                   `Use code-lens (file_outline + read_symbol/read_batch) or Read(offset, limit) so Claude gets exact lines cleanly.`,
               });
               return;

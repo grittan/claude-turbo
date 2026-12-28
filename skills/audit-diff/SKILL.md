@@ -9,10 +9,13 @@ allowed-tools:
   - Bash(git status *)
   - Bash(git diff *)
   - Bash(git log *)
+  - mcp__code-lens__find_and_read
   - mcp__code-lens__file_outline
   - mcp__code-lens__read_symbol
+  - mcp__code-lens__read_batch
   - mcp__code-lens__smart_search
   - mcp__code-lens__impact_map
+  - mcp__code-lens__git_brief
 ---
 # Isolated Diff Audit (Auto-Triggered Before Finishing Multi-File Changes)
 

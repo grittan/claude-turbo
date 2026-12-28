@@ -88,7 +88,7 @@ See remaining context, 5h/7d reset countdowns, and tokens saved right inside Cla
 
 ---
 
-## 📊 Measured Token Reduction Benchmark (v1.6.0)
+## 📊 Measured Token Reduction Benchmark (v1.6.1)
 
 Run `node cli/turbo.mjs benchmark` on any repo to measure your own savings across all 8 built-in scenarios:
 
@@ -113,7 +113,7 @@ Run `node cli/turbo.mjs benchmark` on any repo to measure your own savings acros
 ## 🚀 Quick Start
 
 ### Option 1 — One-Click Installer (Recommended)
-Download **`claude-turbo-v1.6.0.zip`** from the [Releases page](https://github.com/grittan/claude-turbo/releases), extract it anywhere you'd like to keep it, and run:
+Download **`claude-turbo-v1.6.1.zip`** from the [Releases page](https://github.com/grittan/claude-turbo/releases), extract it anywhere you'd like to keep it, and run:
 
 - **Windows**: Double-click **`install.bat`** *(checks Node.js 18+, installs globally for Claude Code + Claude Desktop, runs health check, optionally adds Desktop shortcuts, and launches the live dashboard)*.
 - **macOS / Linux**:

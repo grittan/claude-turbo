@@ -1142,7 +1142,7 @@
   </div>
 
   <script>
-    const UI_VERSION = "1.6.0";
+    const UI_VERSION = "1.6.1";
     const CIRC = 2 * Math.PI * 44;
     const IS_MCP_APP = window.parent && window.parent !== window;
     let state = {
@@ -1686,10 +1686,11 @@
       box.innerHTML = models
         .map((m) => {
           const pct = Math.round((m.totalTokens / total) * 100);
+          const thinkNote = m.thinkingTokens > 0 ? ` · ${fmtTok(m.thinkingTokens)} thinking` : "";
           return `
             <div class="meter-block" style="margin-bottom:9px;">
               <div class="meter-head">
-                <span><strong>${esc(m.model)}</strong> · ${m.turns} turns</span>
+                <span><strong>${esc(m.model)}</strong> · ${m.turns} turns${thinkNote}</span>
                 <span class="val">${fmtTok(m.totalTokens)} (${pct}%) · ${fmtUsd(m.costUsd)}</span>
               </div>
               <div class="meter-track"><div class="meter-fill" style="width:${pct}%;background:${colors[m.model] || "#8b5cf6"};"></div></div>
@@ -2557,7 +2558,7 @@
         try {
           const initRes = await mcpSendRequest("ui/initialize", {
             protocolVersion: "2026-01-26",
-            appInfo: { name: "claude-turbo", version: "1.6.0" },
+            appInfo: { name: "claude-turbo", version: "1.6.1" },
             appCapabilities: {
               availableDisplayModes: ["inline", "fullscreen", "pip"],
             },
