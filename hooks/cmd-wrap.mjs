@@ -119,7 +119,8 @@ function main() {
     try {
       const logFile = savePrivateCommandLog(combined);
       if (compressed.truncated) {
-        finalOut += `\n[full uncompressed output saved to: ${logFile}]`;
+        const logName = path.basename(logFile);
+        finalOut += `\n[full output saved: ${logName} — use code-lens query_log(log_file="${logName}", mode="errors" or query="...") instead of reading raw log]`;
       }
     } catch {
       // ignore log failures

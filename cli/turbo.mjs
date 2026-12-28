@@ -5,12 +5,14 @@ import { spawn, spawnSync } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { runBloatAudit } from "../lib/bloat-auditor.mjs";
 import { compressOutput } from "../lib/cmd-compress.mjs";
 import { buildRepoMap, extractOutline, findAndReadSymbols, formatOutline, readSymbolSlice } from "../lib/code-analyzer.mjs";
 import { PLUGIN_ROOT, estimateTokens, getStateDir, pruneStaleSessions, resetAllMetrics, rotateMetricsIfNeeded } from "../lib/config.mjs";
 import { applyModeAction } from "../lib/dashboard-actions.mjs";
 import { runDoctorChecks } from "../lib/doctor.mjs";
 import { OPERATING_MODES } from "../lib/modes.mjs";
+import { addProjectNote, readProjectMemory } from "../lib/project-memory.mjs";
 import { optimizePrompt } from "../lib/prompt-optimizer.mjs";
 import { buildDashboardSnapshot, getClaudeConfigDir } from "../lib/usage-scanner.mjs";
 import { startDashboardServer } from "../ui/server.mjs";
@@ -439,8 +441,19 @@ function cmdStats(flags) {
   const mb = snap.quotas.monthlyBudget;
   const eff = snap.efficiencyScore;
 
-  console.log(`⚡ claude-turbo v1.4 — Usage & Remaining Quota Summary${eff ? ` | Efficiency: ${eff.grade} (${eff.score}/100)` : ""}\n`);
+  console.log(`⚡ claude-turbo v1.6 — Usage & Remaining Quota Summary${eff ? ` | Efficiency: ${eff.grade} (${eff.score}/100)` : ""}\n`);
   console.log(`Active Context : ${bar(ctx.usedPercent)} ${ctx.usedPercent}% used | ${fmtTok(ctx.remainingTokens)} / ${fmtTok(ctx.windowSize)} left${ctx.estTurnsLeft != null ? ` (~${ctx.estTurnsLeft} turns)` : ""} (${ctx.model})`);
+  if (snap.promptCache) {
+    const pc = snap.promptCache;
+    const pcLabel =
+      pc.status === "warm" || pc.status === "expiring"
+        ? `Warm (${Math.max(1, Math.ceil((pc.remainingMs || 0) / 1000))}s left, ${pc.ttlLabel} TTL)`
+        : pc.status === "cold"
+          ? `Cold (next turn re-writes ~${fmtTok(pc.cachedContextTokens)})`
+          : "Idle";
+    const brk = pc.breaks30dCount > 0 ? ` | 30d cold breaks: ${pc.breaks30dCount} (~$${pc.breaks30dCostUsd.toFixed(2)})` : "";
+    console.log(`Prompt Cache   : ${pcLabel}${brk}`);
+  }
   const src5 = q5.source === "claude-desktop-live" ? "Desktop Live" : q5.source === "claude-live" ? "Live" : "Est.";
   console.log(`5-Hour Quota   : ${bar(q5.usedPercent)} ${q5.usedPercent}% used | ${q5.remainingPercent}% left (~${fmtTok(q5.remainingTokensEst)}${q5.estTurnsLeft != null ? `, ~${q5.estTurnsLeft} turns` : ""}) [${src5}]`);
   if (snap.burnRate?.message) {
@@ -574,6 +587,70 @@ function cmdOptimize(flags) {
   console.log("\nTips:");
   for (const t of res.tips) console.log(`  - ${typeof t === "string" ? t : t.text}`);
   console.log(`\nOptimized Prompt:\n${res.optimizedPrompt}`);
+}
+
+function cmdAudit(flags = {}) {
+  const projectDir = flags.project ? path.resolve(flags.project) : process.cwd();
+  const rep = runBloatAudit({ projectDir });
+  if (flags.json) {
+    console.log(JSON.stringify(rep, null, 2));
+    return;
+  }
+  console.log(`⚡ claude-turbo v1.6 Startup Context & Unused MCP Audit | Grade: ${rep.grade} (${rep.healthScore}/100)\n`);
+  console.log(`Fixed Startup Tax : ~${rep.baselineTokens.toLocaleString()} tokens loaded on EVERY turn`);
+  console.log(
+    `  Breakdown       : CLAUDE.md ${rep.breakdown.rules}t · MCP ${rep.breakdown.mcpServers}t · Skills ${rep.breakdown.skills}t · Agents ${rep.breakdown.agents}t · Cmds ${rep.breakdown.commands}t`
+  );
+  console.log(`  30-Day Activity : Scanned ${rep.scannedSessions30d} session(s) · ${rep.counts.unusedMcpServers} unused MCP server(s) · ${rep.counts.duplicateReads30d} repeated file reads\n`);
+
+  if (rep.mcpServers.length > 0) {
+    console.log("MCP Servers:");
+    for (const m of rep.mcpServers) {
+      const flag = m.unused ? " [UNUSED 30d]" : "";
+      console.log(`  - ${m.name.padEnd(20)} (${m.scope}) | ${String(m.calls30d).padStart(4)} calls/30d | ~${m.estStartupTokens}t/turn${flag}`);
+    }
+    console.log("");
+  }
+
+  console.log("Top Ranked Recommendations (non-destructive):");
+  for (const r of rep.recommendations) {
+    const sav = r.estSavingsPerTurn > 0 ? ` (~${r.estSavingsPerTurn}t/turn)` : "";
+    console.log(`  • [${r.severity.toUpperCase()}] ${r.title}${sav}`);
+    console.log(`    ${r.detail}`);
+    console.log(`    Fix: ${r.fixHint}`);
+  }
+  console.log(`\nSuggested focused compact:\n  ${rep.suggestedCompactCmd}`);
+}
+
+function cmdRemember(flags = {}) {
+  const cwd = flags.project ? path.resolve(flags.project) : process.cwd();
+  const note = flags._.join(" ").trim();
+  if (!note || flags.list) {
+    const mem = readProjectMemory(cwd);
+    console.log(`⚡ Project Memory for ${path.basename(cwd)}\n`);
+    if (!mem) {
+      console.log("  No project memory recorded yet.");
+      console.log('  Add a note: node cli/turbo.mjs remember "Use pnpm test:unit for fast verification"');
+      return;
+    }
+    if (mem.commands && Object.keys(mem.commands).length > 0) {
+      console.log("  Verified Commands:", JSON.stringify(mem.commands));
+    }
+    if (mem.keyFiles?.length) {
+      console.log("  Hot Files        :", mem.keyFiles.join(", "));
+    }
+    if (mem.notes?.length) {
+      console.log("  Saved Notes      :");
+      mem.notes.forEach((n, i) => console.log(`    ${i + 1}. ${n}`));
+    }
+    return;
+  }
+  const res = addProjectNote(cwd, note);
+  if (!res.ok) {
+    console.error(res.error);
+    process.exit(1);
+  }
+  console.log(`✓ Saved cross-session note for ${path.basename(cwd)} (${res.memory.notes.length}/6 stored)`);
 }
 
 function cmdClean() {
@@ -711,9 +788,49 @@ function cmdBenchmark(flags) {
   console.log(`   Raw build stdout            : ~${fmtTok(buildRawTok)} tokens`);
   console.log(`   claude-turbo compressed     : ~${fmtTok(buildCompTok)} tokens  ->  ${buildReduction}% saved!\n`);
 
-  console.log("6. Verbose Git Log (40 commits):");
+  // 7. Container / server log with 150 repeated timestamped errors
+  const rawErrLog = [
+    ...Array.from({ length: 75 }, (_, i) => `2026-12-28T10:12:${String(i % 60).padStart(2, "0")}Z ERROR Connection refused to postgres:5432`),
+    ...Array.from({ length: 75 }, (_, i) => `2026-12-28T10:13:${String(i % 60).padStart(2, "0")}Z WARN Retrying database pool acquisition`),
+    "2026-12-28T10:14:01Z FATAL Database connection pool exhausted after 75 retries",
+  ].join("\n");
+  const compErrLog = compressOutput(rawErrLog, { kind: "container-log", exitCode: 1 });
+  const errRawTok = estimateTokens(rawErrLog);
+  const errCompTok = estimateTokens(compErrLog.text);
+  const errReduction = Math.round(((errRawTok - errCompTok) / errRawTok) * 100);
+
+  // 8. Large JSON API response payload (curl GET)
+  const rawJson = JSON.stringify(
+    {
+      status: "ok",
+      total: 120,
+      items: Array.from({ length: 120 }, (_, i) => ({
+        id: `item-${i}`,
+        name: `Service Worker Node #${i}`,
+        region: "us-west-2",
+        healthy: true,
+        metrics: { cpu: 12.4, memMb: 512, latencyMs: 18 },
+      })),
+    },
+    null,
+    2
+  );
+  const compJson = compressOutput(rawJson, { kind: "json-fetch", exitCode: 0 });
+  const jsonRawTok = estimateTokens(rawJson);
+  const jsonCompTok = estimateTokens(compJson.text);
+  const jsonReduction = Math.round(((jsonRawTok - jsonCompTok) / jsonRawTok) * 100);
+
+  console.log(`6. Verbose Git Log (40 commits):`);
   console.log(`   Raw git log                 : ~${fmtTok(logRawTok)} tokens`);
-  console.log(`   claude-turbo compressed     : ~${fmtTok(logCompTok)} tokens  ->  ${logReduction}% saved!`);
+  console.log(`   claude-turbo compressed     : ~${fmtTok(logCompTok)} tokens  ->  ${logReduction}% saved!\n`);
+
+  console.log("7. Repeated Timestamped Server/Container Logs (151 lines):");
+  console.log(`   Raw container logs          : ~${fmtTok(errRawTok)} tokens`);
+  console.log(`   claude-turbo grouped        : ~${fmtTok(errCompTok)} tokens  ->  ${errReduction}% saved!\n`);
+
+  console.log("8. Large JSON API Payload (120 records):");
+  console.log(`   Raw JSON payload            : ~${fmtTok(jsonRawTok)} tokens`);
+  console.log(`   claude-turbo schema summary : ~${fmtTok(jsonCompTok)} tokens  ->  ${jsonReduction}% saved!`);
 }
 
 function openUrlInBrowser(url) {
@@ -766,6 +883,8 @@ Usage:
 Commands:
   ui [--port 4319] [--open]       Launch the live Token Usage & Remaining-Quota Web Dashboard
   stats [--json] [--reset]        Print current usage, remaining quota, and tokens saved
+  audit [--project <dir>] [--json] Audit fixed startup tokens (CLAUDE.md, skills, agents & unused 30d MCPs)
+  remember "<note>" [--list]      Save/list cross-session architectural notes for the current repo
   mode [balanced|max-savings|gentle] Switch 1-click token-saving & guardrail preset
   optimize "<prompt>" [--json]    Analyze & trim a draft prompt locally + check for secret leaks
   init-project [dir] [--force]    Generate a lean, cache-friendly CLAUDE.md for any repo
@@ -790,6 +909,8 @@ async function main() {
   if (sub === "install") return cmdInstall(flags);
   if (sub === "uninstall") return cmdUninstall(flags);
   if (sub === "stats") return cmdStats(flags);
+  if (sub === "audit") return cmdAudit(flags);
+  if (sub === "remember") return cmdRemember(flags);
   if (sub === "mode") return cmdMode(flags);
   if (sub === "optimize") return cmdOptimize(flags);
   if (sub === "init-project") return cmdInitProject(flags);

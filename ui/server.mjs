@@ -6,6 +6,7 @@ import fs from "node:fs";
 import http from "node:http";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { buildDemoBloatAudit, runBloatAudit } from "../lib/bloat-auditor.mjs";
 import { getStateDir } from "../lib/config.mjs";
 import {
   applyModeAction,
@@ -164,9 +165,16 @@ export function startDashboardServer(options = {}) {
         sendJson(res, 200, {
           ok: true,
           service: "claude-turbo-ui",
-          version: "1.5.0",
+          version: "1.6.0",
           port: actualPort,
         });
+        return;
+      }
+
+      if (req.method === "GET" && url.pathname === "/api/audit") {
+        const demo = url.searchParams.get("demo") === "1" || url.searchParams.get("demo") === "true";
+        const report = demo ? buildDemoBloatAudit() : runBloatAudit({ claudeDir });
+        sendJson(res, 200, report);
         return;
       }
 
@@ -289,7 +297,7 @@ if (isMain) {
   const port = portArgIdx >= 0 ? Number(process.argv[portArgIdx + 1]) : Number(process.env.PORT || 4319);
   startDashboardServer({ port })
     .then(({ url }) => {
-      console.log(`⚡ claude-turbo v1.4 Dashboard running at ${url} (SSE live stream enabled)`);
+      console.log(`⚡ claude-turbo v1.6 Dashboard running at ${url} (SSE live stream enabled)`);
       console.log(`   Press Ctrl+C to stop.`);
     })
     .catch((err) => {

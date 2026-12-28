@@ -6,7 +6,7 @@
 //    showing exact context used/left, rate-limit quota left + reset countdown, and tokens saved.
 
 import { loadConfig, readTotals } from "../lib/config.mjs";
-import { writeLiveState } from "../lib/usage-scanner.mjs";
+import { readLiveState, writeLiveState } from "../lib/usage-scanner.mjs";
 
 async function readStdin() {
   const chunks = [];
@@ -48,6 +48,15 @@ function colorPct(usedPct, text) {
   return `\x1b[32m${text}\x1b[0m`; // green
 }
 
+function fmtShortTtl(ms) {
+  if (ms <= 0) return "cold";
+  const totalSec = Math.ceil(ms / 1000);
+  if (totalSec < 60) return `${totalSec}s`;
+  const m = Math.floor(totalSec / 60);
+  const s = totalSec % 60;
+  return s > 0 && m < 10 ? `${m}m${String(s).padStart(2, "0")}s` : `${m}m`;
+}
+
 async function main() {
   try {
     const raw = await readStdin();
@@ -56,7 +65,15 @@ async function main() {
       return;
     }
     const data = JSON.parse(raw);
-    writeLiveState(data);
+    const prevLive = readLiveState();
+    const nowMs = Date.now();
+    const prevTokens = Number(prevLive?.context_window?.used_percentage || -1);
+    const curTokens = Number(data.context_window?.used_percentage || 0);
+    // Track exact time of last context change so prompt-cache TTL countdown is accurate
+    const lastTurnMs =
+      prevLive?.last_turn_ms && curTokens === prevTokens ? prevLive.last_turn_ms : nowMs;
+    const cacheTtlMs = Number(data.cache_ttl_ms || prevLive?.cache_ttl_ms || 300_000);
+    writeLiveState({ ...data, last_turn_ms: lastTurnMs, cache_ttl_ms: cacheTtlMs });
 
     const model = data.model?.display_name || data.model?.id || "Claude";
     const ctxSize = Number(data.context_window?.context_window_size || 200000);
@@ -87,6 +104,18 @@ async function main() {
       const u7 = Number(data.rate_limits.seven_day.used_percentage || 0);
       const left7 = Math.max(0, Math.round(100 - u7));
       parts.push(`7d ${colorPct(u7, `${left7}% left`)}`);
+    }
+
+    // Prompt-cache warmth countdown (5m / 1h TTL)
+    if (usedTokens > 0) {
+      const remMs = Math.max(0, lastTurnMs + cacheTtlMs - nowMs);
+      if (remMs <= 0) {
+        parts.push(`\x1b[90m❄ cache cold\x1b[0m`);
+      } else if (remMs <= 90_000) {
+        parts.push(`\x1b[33m🔥 ${fmtShortTtl(remMs)}\x1b[0m`);
+      } else {
+        parts.push(`\x1b[32m🔥 ${fmtShortTtl(remMs)}\x1b[0m`);
+      }
     }
 
     const totals = readTotals();

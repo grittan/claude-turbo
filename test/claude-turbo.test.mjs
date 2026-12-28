@@ -4,12 +4,14 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { after, before, describe, test } from "node:test";
+import { runBloatAudit } from "../lib/bloat-auditor.mjs";
 import { classifyCommand, compressOutput } from "../lib/cmd-compress.mjs";
 import { buildGitBrief, buildImpactMap, buildRepoMap, extractOutline, findAndReadSymbols, formatOutline, readBatchSymbols, readSymbolSlice, smartSearch } from "../lib/code-analyzer.mjs";
 import { PLUGIN_ROOT, readTotals } from "../lib/config.mjs";
-import { formatProjectMemoryLine, readProjectMemory, recordVerifiedCommand } from "../lib/project-memory.mjs";
+import { querySavedLog, summarizeLogErrors } from "../lib/log-search.mjs";
+import { addProjectNote, formatProjectMemoryLine, readProjectMemory, recordEditedFile, recordVerifiedCommand } from "../lib/project-memory.mjs";
 import { optimizePrompt } from "../lib/prompt-optimizer.mjs";
-import { buildDashboardSnapshot, clearTranscriptCache, findActiveFiveHourBlock, readDesktopPlanUsage, scanClaudeTranscripts } from "../lib/usage-scanner.mjs";
+import { buildDashboardSnapshot, clearTranscriptCache, computePromptCacheTelemetry, findActiveFiveHourBlock, readDesktopPlanUsage, scanClaudeTranscripts } from "../lib/usage-scanner.mjs";
 import { startDashboardServer } from "../ui/server.mjs";
 
 let tmpRoot;
@@ -281,15 +283,17 @@ describe("MCP server code-lens & MCP App UI", () => {
     assert.ok(lines[0].result.capabilities.prompts, "must declare prompts capability for Claude Desktop + menu");
 
     const tools = lines[1].result.tools;
-    assert.equal(tools.length, 17);
+    assert.equal(tools.length, 19);
     assert.ok(tools.some((t) => t.name === "find_and_read"));
     assert.ok(tools.some((t) => t.name === "impact_map"));
     assert.ok(tools.some((t) => t.name === "read_batch"));
     assert.ok(tools.some((t) => t.name === "git_brief"));
+    assert.ok(tools.some((t) => t.name === "query_log"));
     assert.ok(tools.some((t) => t.name === "turbo_run_doctor"));
     assert.ok(tools.some((t) => t.name === "turbo_set_mode"));
     assert.ok(tools.some((t) => t.name === "turbo_optimize_prompt"));
     assert.ok(tools.some((t) => t.name === "turbo_push_command"));
+    assert.ok(tools.some((t) => t.name === "turbo_audit_bloat"));
     const showTool = tools.find((t) => t.name === "show_dashboard");
     assert.equal(showTool._meta.ui.resourceUri, "ui://claude-turbo/dashboard");
 
@@ -305,7 +309,7 @@ describe("MCP server code-lens & MCP App UI", () => {
     assert.equal(lines[6].result.structuredContent.isDemo, true);
     assert.equal(lines[7].result.structuredContent.budget.plan, "max20x");
     assert.equal(lines[8].result.structuredContent.config.bashCompression.enabled, false);
-    assert.equal(lines[9].result.prompts.length, 6);
+    assert.equal(lines[9].result.prompts.length, 7);
     assert.match(lines[10].result.messages[0].content.text, /show_dashboard/);
   });
 });
@@ -761,8 +765,9 @@ describe("usage-scanner & Web Dashboard UI server", () => {
       const snapRes = await fetch(`${url}/api/snapshot`);
       const snap = await snapRes.json();
       assert.equal(snap.hasRealData, true);
-      assert.equal(snap.version, "1.5.0");
+      assert.equal(snap.version, "1.6.0");
       assert.equal(snap.mode, "balanced");
+      assert.ok(snap.promptCache && typeof snap.promptCache.status === "string");
       assert.ok(snap.plainSummary && typeof snap.plainSummary.text === "string");
       assert.ok(typeof snap.activeContext.estTurnsLeft === "number");
       assert.ok(typeof snap.quotas.fiveHour.estTurnsLeft === "number");
@@ -805,11 +810,17 @@ describe("usage-scanner & Web Dashboard UI server", () => {
       assert.equal(modeSnap.config.readGuard.outlineThresholdLines, 220);
       assert.equal(modeSnap.config.autoWorkflows.handoffContextPercent, 50);
 
-      // Verify /api/doctor endpoint
+      // Verify /api/doctor & /api/audit endpoints
       const docRes = await fetch(`${url}/api/doctor`);
       const doc = await docRes.json();
-      assert.equal(doc.version, "1.5.0");
+      assert.equal(doc.version, "1.6.0");
       assert.ok(Array.isArray(doc.checks) && doc.checks.length >= 6);
+
+      const auditRes = await fetch(`${url}/api/audit?demo=1`);
+      const auditBody = await auditRes.json();
+      assert.equal(auditBody.version, "1.6.0");
+      assert.ok(auditBody.baselineTokens > 0);
+      assert.ok(Array.isArray(auditBody.recommendations) && auditBody.recommendations.length > 0);
 
       // Verify POST /api/push-command allowlist, /clear safety lock & CSRF rejection
       const pushOk = await fetch(`${url}/api/push-command`, {
@@ -963,5 +974,191 @@ describe("CLI installer idempotency & clean uninstall", () => {
     const afterDesk = JSON.parse(fs.readFileSync(fakeDesktopCfg, "utf8"));
     assert.ok(afterDesk.mcpServers.existing);
     assert.equal(afterDesk.mcpServers["code-lens"], undefined);
+  });
+});
+
+describe("v1.6.0 features: Bloat Auditor, Prompt-Cache TTL, Saved-Log Query, Extended CLI & Memory", () => {
+  test("audits startup bloat, detects 30-day unused MCP servers, and remains 100% read-only", () => {
+    const fakeHome = path.join(tmpRoot, "audit-home");
+    const fakeClaude = path.join(fakeHome, ".claude");
+    const projDir = path.join(tmpRoot, "audit-proj");
+    fs.mkdirSync(path.join(fakeClaude, "skills", "my-skill"), { recursive: true });
+    fs.mkdirSync(path.join(fakeClaude, "agents"), { recursive: true });
+    fs.mkdirSync(path.join(fakeClaude, "projects", "demo-proj"), { recursive: true });
+    fs.mkdirSync(projDir, { recursive: true });
+
+    fs.writeFileSync(path.join(fakeClaude, "CLAUDE.md"), "# Rules\n" + "Keep things concise. ".repeat(300));
+    fs.writeFileSync(path.join(fakeClaude, "skills", "my-skill", "SKILL.md"), "---\nname: my-skill\ndescription: Short helper skill\n---\nBody text.");
+    fs.writeFileSync(path.join(fakeClaude, "agents", "helper.md"), "---\nname: helper\ndescription: Quick scout\n---\nBody.");
+    fs.writeFileSync(
+      path.join(fakeHome, ".claude.json"),
+      JSON.stringify({
+        mcpServers: {
+          "code-lens": { command: "node", args: ["code-lens.mjs"] },
+          "dormant-jira": { command: "node", args: ["jira.mjs"] },
+        },
+      })
+    );
+    // Log 2 calls to code-lens and 0 calls to dormant-jira
+    fs.writeFileSync(
+      path.join(fakeClaude, "projects", "demo-proj", "sess.jsonl"),
+      JSON.stringify({ type: "tool_use", name: "mcp__code-lens__find_and_read" }) +
+        "\n" +
+        JSON.stringify({ type: "tool_use", name: "mcp__code-lens__repo_map" }) +
+        "\n"
+    );
+
+    const rep = runBloatAudit({ claudeDir: fakeClaude, homeDir: fakeHome, projectDir: projDir, includeDesktop: false });
+    assert.equal(rep.version, "1.6.0");
+    assert.ok(rep.baselineTokens > 1500, "should sum bloated CLAUDE.md + MCP servers + skills + agents");
+    const lens = rep.mcpServers.find((m) => m.name === "code-lens");
+    const jira = rep.mcpServers.find((m) => m.name === "dormant-jira");
+    assert.equal(lens.calls30d, 2);
+    assert.equal(lens.unused, false);
+    assert.equal(jira.calls30d, 0);
+    assert.equal(jira.unused, true);
+    assert.equal(rep.counts.unusedMcpServers, 1);
+    assert.ok(rep.recommendations.some((r) => r.title.includes("unused in the last 30 days")));
+    assert.ok(rep.recommendations.some((r) => r.title.includes("Global CLAUDE.md is large")));
+    assert.match(rep.suggestedCompactCmd, /^\/compact focus/);
+    // Verify strictly non-destructive
+    assert.equal(fs.existsSync(path.join(fakeHome, ".claude.json")), true);
+  });
+
+  test("tracks live Prompt-Cache TTL (5m & 1h), cold-break rewrite cost, and thinking_tokens", () => {
+    const now = Date.UTC(2026, 11, 28, 12, 0, 0);
+    const fakeClaude = path.join(tmpRoot, "cache-ttl-claude");
+    const projDir = path.join(fakeClaude, "projects", "demo-cache");
+    fs.mkdirSync(projDir, { recursive: true });
+
+    // Turn 1 at now - 25m (5m TTL), Turn 2 at now - 2m (23m gap -> cache break! + 1h TTL + thinking_tokens)
+    const t1 = new Date(now - 25 * 60_000).toISOString();
+    const t2 = new Date(now - 2 * 60_000).toISOString();
+    const lines = [
+      JSON.stringify({
+        sessionId: "sess-ttl",
+        requestId: "r-ttl-1",
+        timestamp: t1,
+        message: {
+          model: "claude-sonnet-4-6",
+          usage: {
+            input_tokens: 500,
+            output_tokens: 400,
+            output_tokens_details: { thinking_tokens: 150 },
+            cache_creation_input_tokens: 40_000,
+            cache_read_input_tokens: 0,
+            cache_creation: { ephemeral_5m_input_tokens: 40_000, ephemeral_1h_input_tokens: 0 },
+          },
+        },
+      }),
+      JSON.stringify({
+        sessionId: "sess-ttl",
+        requestId: "r-ttl-2",
+        timestamp: t2,
+        message: {
+          model: "claude-sonnet-4-6",
+          usage: {
+            input_tokens: 400,
+            output_tokens: 600,
+            output_tokens_details: { thinking_tokens: 250 },
+            cache_creation_input_tokens: 42_000,
+            cache_read_input_tokens: 0,
+            cache_creation: { ephemeral_5m_input_tokens: 0, ephemeral_1h_input_tokens: 42_000 },
+          },
+        },
+      }),
+    ];
+    fs.writeFileSync(path.join(projDir, "sess-ttl.jsonl"), lines.join("\n") + "\n");
+
+    clearTranscriptCache();
+    const snap = buildDashboardSnapshot({ claudeDir: fakeClaude, nowMs: now });
+    assert.equal(snap.windows.thirtyDay.thinkingTokens, 400);
+    assert.equal(snap.promptCache.ttlLabel, "1h", "should detect 1h ephemeral cache TTL");
+    assert.equal(snap.promptCache.status, "warm");
+    assert.equal(snap.promptCache.breaks30dCount, 1, "23m gap after 5m TTL with 42k rewrite must count as 1 cold break");
+    assert.ok(snap.promptCache.breaks30dCostUsd > 0.1);
+
+    // Expiring state check (30s left on 5m TTL)
+    const exp = computePromptCacheTelemetry(
+      [{ sessionId: "s", isSidechain: false, tsMs: now - 270_000, cacheTtlMs: 300_000, contextTokens: 50_000, cacheWrite: 50_000, model: "claude-sonnet-4-6" }],
+      now
+    );
+    assert.equal(exp.status, "expiring");
+  });
+
+  test("queries and deduplicates saved command logs safely while blocking path traversal", () => {
+    const prevState = process.env.CLAUDE_TURBO_STATE_DIR;
+    const stateDir = path.join(tmpRoot, "log-query-state");
+    process.env.CLAUDE_TURBO_STATE_DIR = stateDir;
+    try {
+      const logsDir = path.join(stateDir, "logs");
+      fs.mkdirSync(logsDir, { recursive: true });
+      const sampleLog = [
+        ...Array.from({ length: 42 }, (_, i) => `2026-12-28T10:00:${String(i).padStart(2, "0")}Z ERROR Connection refused to postgres:5432`),
+        "2026-12-28T10:01:00Z INFO Retry complete",
+        "2026-12-28T10:01:01Z FATAL Pool exhausted on worker-alpha",
+      ].join("\n");
+      fs.writeFileSync(path.join(logsDir, "cmd-1700000-1.log"), sampleLog);
+
+      const errRes = querySavedLog({ mode: "errors" });
+      assert.equal(errRes.ok, true);
+      assert.match(errRes.text, /×42/);
+      assert.match(errRes.text, /FATAL Pool exhausted/);
+      assert.ok(errRes.compressedChars < errRes.rawChars * 0.35);
+
+      const searchRes = querySavedLog({ query: "worker-alpha", contextLines: 1 });
+      assert.equal(searchRes.ok, true);
+      assert.equal(searchRes.matchCount, 1);
+      assert.match(searchRes.text, /worker-alpha/);
+
+      const badRes = querySavedLog({ logFile: "../../etc/passwd", mode: "tail" });
+      assert.equal(badRes.ok, false, "must strictly reject path traversal outside ~/.claude-turbo/logs/");
+    } finally {
+      if (prevState === undefined) delete process.env.CLAUDE_TURBO_STATE_DIR;
+      else process.env.CLAUDE_TURBO_STATE_DIR = prevState;
+    }
+  });
+
+  test("extended CLI compressors handle ls -la, gh, docker logs, curl GET JSON, and reject unsafe curl/follow", () => {
+    assert.equal(classifyCommand("gh pr list --limit 20").kind, "gh-cli");
+    assert.equal(classifyCommand("docker logs api-server --tail 200").kind, "container-log");
+    assert.equal(classifyCommand("docker logs -f api-server").wrappable, false, "must not wrap streaming -f");
+    assert.equal(classifyCommand("curl -s https://api.example.com/v1/items").kind, "json-fetch");
+    assert.equal(classifyCommand("curl -X POST -d '{}' https://api.example.com/v1/items").wrappable, false, "must not wrap POST");
+
+    const lsRaw = Array.from({ length: 45 }, (_, i) => `-rw-r--r-- 1 dev staff 2048 Dec 28 10:00 file_${i}.ts`).join("\n");
+    const lsComp = compressOutput(lsRaw, { kind: "list", exitCode: 0 });
+    assert.match(lsComp.text, /directory listing compacted/);
+    assert.ok(lsComp.compressedChars < lsComp.rawChars * 0.5);
+
+    const logRaw = Array.from({ length: 50 }, (_, i) => `2026-12-28T11:00:${String(i).padStart(2, "0")}Z ERROR timeout talking to redis`).join("\n");
+    const logComp = compressOutput(logRaw, { kind: "container-log", exitCode: 1 });
+    assert.match(logComp.text, /×50/);
+
+    const jsonRaw = JSON.stringify({ ok: true, items: Array.from({ length: 80 }, (_, i) => ({ id: i, title: `Item ${i}` })) });
+    const jsonComp = compressOutput(jsonRaw, { kind: "json-fetch", exitCode: 0 });
+    assert.match(jsonComp.text, /JSON Object/);
+    assert.ok(jsonComp.compressedChars < jsonComp.rawChars * 0.4);
+  });
+
+  test("richer project memory tracks hot edited files (skipping .env) and custom notes", () => {
+    const prevState = process.env.CLAUDE_TURBO_STATE_DIR;
+    process.env.CLAUDE_TURBO_STATE_DIR = path.join(tmpRoot, "mem-v16-state");
+    const repoDir = path.join(tmpRoot, "mem-repo");
+    fs.mkdirSync(path.join(repoDir, "src"), { recursive: true });
+    try {
+      assert.equal(recordEditedFile(repoDir, path.join(repoDir, "src", "router.ts")), true);
+      assert.equal(recordEditedFile(repoDir, path.join(repoDir, "src", "router.ts")), true);
+      assert.equal(recordEditedFile(repoDir, path.join(repoDir, ".env")), false, "must never record sensitive files in memory");
+      assert.equal(addProjectNote(repoDir, "Always run vitest before deploying").ok, true);
+      const mem = readProjectMemory(repoDir);
+      assert.deepEqual(mem.keyFiles, ["src/router.ts"]);
+      const line = formatProjectMemoryLine(mem);
+      assert.match(line, /Hot files: src\/router\.ts/);
+      assert.match(line, /Project memory: Always run vitest/);
+    } finally {
+      if (prevState === undefined) delete process.env.CLAUDE_TURBO_STATE_DIR;
+      else process.env.CLAUDE_TURBO_STATE_DIR = prevState;
+    }
   });
 });

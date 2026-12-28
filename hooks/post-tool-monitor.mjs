@@ -8,7 +8,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { atomicWriteFileSync, estimateTokens, getStateDir, loadConfig } from "../lib/config.mjs";
-import { recordVerifiedCommand } from "../lib/project-memory.mjs";
+import { recordEditedFile, recordVerifiedCommand } from "../lib/project-memory.mjs";
 
 async function readStdin() {
   const chunks = [];
@@ -95,14 +95,17 @@ async function main() {
 
     const notes = [];
 
-    // 1. Track Edit/Write -> auto /audit-diff once multi-file edits cross threshold
-    if (autoOn && autoCfg.autoAuditDiff !== false && (toolName === "Edit" || toolName === "Write")) {
+    // 1. Track Edit/Write -> auto /audit-diff once multi-file edits cross threshold + learn hot files
+    if (toolName === "Edit" || toolName === "Write") {
       const fp = toolInput.file_path;
       if (typeof fp === "string" && fp && !fp.endsWith(".claude-turbo-handoff.md")) {
+        recordEditedFile(payload.cwd || process.cwd(), fp);
         if (!state.editedFiles.includes(fp)) state.editedFiles.push(fp);
       }
       const auditMinFiles = autoCfg.auditAfterFiles ?? 3;
       if (
+        autoOn &&
+        autoCfg.autoAuditDiff !== false &&
         state.editedFiles.length >= auditMinFiles &&
         state.editedFiles.length - (state.auditNudgedAtFileCount || 0) >= auditMinFiles
       ) {

@@ -6,7 +6,7 @@
   - `/audit-diff`: After editing 3+ files or risky logic, run `/audit-diff` (or `reviewer`) in an isolated context before finishing.
   - `/handoff`: At ~60%+ context, major milestones, or task switches, save `.claude-turbo-handoff.md` and **always ask the user before `/clear`**.
 - **Fast Low-Token Navigation**:
-  - Use `code-lens` (`find_and_read` for 1-turn symbol lookup, `read_batch` for multi-symbol reads, `repo_map`, `file_outline`, `impact_map`, `git_brief`) before full `Read`.
+  - Use `code-lens` (`find_and_read` for 1-turn symbol lookup, `read_batch`, `repo_map`, `file_outline`, `impact_map`, `git_brief`, `query_log` for saved logs) before full `Read`.
   - Skip lockfiles, minified bundles, build dirs, and unchanged re-reads. Offload broad searches to `scout` (Haiku) and verbose tests to `verifier` (Haiku).
 - **Lean Execution**: Batch parallel calls, run narrowest test first, fix all errors in one pass, lead with results, skip filler.
 <!-- claude-turbo:end -->

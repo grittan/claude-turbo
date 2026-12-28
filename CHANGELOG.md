@@ -2,6 +2,24 @@
 
 All notable changes to **claude-turbo** are documented in this file.
 
+## [1.6.0] — 2026-12-28
+
+### Added
+- **Startup Context & Unused MCP Bloat Auditor (`lib/bloat-auditor.mjs`, `cli/turbo.mjs audit`, `GET /api/audit`, `turbo_audit_bloat`, UI `🧹 Audit` / shortcut `A`, 7th Claude Desktop `+` prompt `claude-turbo-audit`)**:
+  - Audits exact fixed startup tokens loaded on **every turn** across global/project `CLAUDE.md`, installed skills, agents, slash commands, and MCP servers (scanning Claude Code + Claude Desktop MSIX/classic configs).
+  - Walks local 30-day session JSONL transcripts to tally real `mcp__<server>__<tool>` invocation counts and flags `[UNUSED 30d]` MCP servers paying per-turn schema rent for nothing — 100% read-only & non-destructive (never deletes files silently), cross-platform (Windows/macOS/Linux), with ranked savings recommendations and a 1-click copyable `/compact focus "..."` command.
+- **Live Prompt-Cache TTL Countdown, Cold-Break Cost & Thinking-Token Analytics (`lib/usage-scanner.mjs`, `hooks/statusline.mjs`, `ui/index.html`, `cli/turbo.mjs stats`)**:
+  - Parses real `ephemeral_5m_input_tokens` and `ephemeral_1h_input_tokens` fields to display a live ticking **Prompt-Cache Warmth countdown** (`🔥 Cache Warm · 3m 45s left (5m TTL)` / `⚠ Expiring` / `❄ Cold`) in the Dashboard Active Context card, Mini-HUD, and terminal `statusLine` so you know before your next turn pays a cold cache re-write penalty.
+  - Tracks **30-day & 7-day Cache-Expiring Breaks** (pauses longer than TTL that forced >5k token cache re-writes + estimated penalty USD) and parses **`output_tokens_details.thinking_tokens`** across all time windows, models, and expandable session rows.
+- **Searchable Saved-Log Archive & Error Deduplicator (`lib/log-search.mjs`, `code-lens` `query_log` MCP tool, `hooks/cmd-wrap.mjs`)**:
+  - Strictly sandboxed to `~/.claude-turbo/logs/` (blocks path traversal), letting Claude query huge truncated command logs by deduplicated error summary (`mode="errors"` collapsing timestamped repeats like `ERROR: Connection refused (×42)`), regex/text search with context lines, or tail — without ever dumping raw logs into context.
+- **Expanded CLI Compressors (`lib/cmd-compress.mjs` & 8-Scenario Benchmark)**:
+  - Adds dedicated compressors for `ls`/`dir`/`tree` listings, GitHub CLI (`gh pr/issue/run list/view/checks`), Docker & Kubernetes (`docker logs`/`ps`/`images`, `kubectl logs`/`get` with timestamp-normalized repeated-error grouping `(×N)`), and read-only `curl` GET large JSON payloads (compact schema + 2-item sample) while rejecting streaming `-f`/`--follow` and mutating `curl -X POST`/`-d`.
+- **Richer Cross-Session Project Memory (`lib/project-memory.mjs`, `hooks/post-tool-monitor.mjs`, `cli/turbo.mjs remember`)**:
+  - Automatically remembers each repo's top frequently edited **Hot Files** (skipping sensitive `.env`/key files) alongside verified `test`/`lint`/`build` commands, plus lets you store persistent architectural notes (`node cli/turbo.mjs remember "<note>"`) injected concisely at `SessionStart`.
+
+---
+
 ## [1.5.0] — 2026-12-28
 
 ### Added

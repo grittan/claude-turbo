@@ -1,6 +1,6 @@
 ---
 name: audit-diff
-description: Automatically invoke in an isolated forked context before concluding any non-trivial multi-file change (3+ edited files or high-risk logic edit). Reviews git diff for bugs, edge cases, regressions, security flaws, and missing tests without polluting main chat.
+description: Review git diff in an isolated forked context after 3+ edited files or risky logic changes to catch bugs, edge cases, and missing tests cleanly.
 context: fork
 allowed-tools:
   - Read

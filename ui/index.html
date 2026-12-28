@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>claude-turbo v1.5 — Token Usage &amp; Quota Cockpit</title>
+  <title>claude-turbo v1.6 — Token Usage &amp; Quota Cockpit</title>
   <style>
     :root {
       --bg: #0b0f17;
@@ -608,6 +608,7 @@
         <strong style="color:#67e8f9;">⚡ claude-turbo</strong>
         <span class="badge cyan" id="miniMode">🛡 Balanced</span>
         <span class="mini-stat"><span class="lbl">Ctx</span><strong id="miniCtx">—</strong></span>
+        <span class="mini-stat"><span class="lbl">Cache</span><strong id="miniCache">—</strong></span>
         <span class="mini-stat"><span class="lbl">5h</span><strong id="mini5h">—</strong></span>
         <span class="mini-stat"><span class="lbl">7d</span><strong id="mini7d">—</strong></span>
         <span class="mini-stat"><span class="lbl">Saved</span><strong style="color:#c4b5fd;" id="miniSaved">—</strong></span>
@@ -624,7 +625,7 @@
         <div>
           <div class="brand-row">
             <h1>claude-turbo</h1>
-            <span class="ver-pill">v1.5</span>
+            <span class="ver-pill">v1.6</span>
             <span class="grade-pill" id="effGradePill" data-tip-title="Efficiency Score" data-tip="Live score (0-100) combining Prompt Cache Reuse, Haiku Subagent Routing, Active Shields, and Context Hygiene.">A+ · 96/100</span>
           </div>
           <p>Live Token Usage, Remaining Quota, Burn Forecast &amp; Efficiency Cockpit</p>
@@ -640,6 +641,7 @@
           <option value="api">API Pay-As-You-Go</option>
         </select>
         <button id="optimizeBtn" type="button" class="accent-soft" data-tip-title="Local Prompt Optimizer &amp; Secret Check (P)" data-tip="Trim filler, recommend the cheapest smart model (Haiku/Sonnet/Opus), and scan for accidental API keys 100% locally before sending to Claude. Shortcut: P">✨ Optimize</button>
+        <button id="auditBtn" type="button" data-tip-title="Startup Context &amp; Unused MCP Auditor (A)" data-tip="Audits fixed tokens loaded on EVERY turn by CLAUDE.md, skills, agents, and MCP servers with 0 calls in the last 30 days. 100% read-only. Shortcut: A">🧹 Audit</button>
         <button id="budgetBtn" type="button" data-tip-title="Custom Quota Limits (L)" data-tip="Set custom 5-hour token limits, 7-day limits, monthly USD budget, and context window size. Shortcut: L">Limits</button>
         <button id="doctorBtn" type="button" data-tip-title="Run Setup Health Check" data-tip="Verify hooks, MCP server (code-lens), Claude Desktop MCP App + menu prompts, and live statusLine right inside the UI.">Health</button>
         <button id="guideBtn" type="button" data-tip-title="Quick Guide &amp; Shortcuts (?)" data-tip="Plain-English guide to using Claude Turbo inside Claude Desktop, switching modes, and keyboard shortcuts. Shortcut: ?">Guide</button>
@@ -757,6 +759,7 @@
             <div class="meta-line" id="ctxUsedLine">Used: <strong>0</strong> / 200k tokens</div>
             <div class="meta-line" id="ctxModelLine">Model: <strong>—</strong></div>
             <div class="meta-line" id="ctxSourceLine">Source: <strong>—</strong></div>
+            <div class="pace-line idle" id="ctxCacheLine" data-tip-title="Live Prompt-Cache TTL Countdown" data-tip="Anthropic's prompt cache stays hot for 5 minutes (or 1 hour on extended cache). Sending your follow-up while warm saves ~90% vs a cold cache re-write.">❄ Cache idle</div>
           </div>
         </div>
       </div>
@@ -991,7 +994,7 @@
 
     <div class="footer-bar">
       <span>🔒 100% local &amp; private — zero prompts, code, or usage metrics ever leave your computer.</span>
-      <span>Shortcuts: <strong>P</strong> Optimize · <strong>R</strong> Refresh · <strong>D</strong> Demo · <strong>M</strong> Mini · <strong>T</strong> Theme · <strong>L</strong> Limits · <strong>?</strong> Guide</span>
+      <span>Shortcuts: <strong>P</strong> Optimize · <strong>A</strong> Bloat Audit · <strong>R</strong> Refresh · <strong>D</strong> Demo · <strong>M</strong> Mini · <strong>T</strong> Theme · <strong>L</strong> Limits · <strong>?</strong> Guide</span>
     </div>
   </div>
 
@@ -1098,6 +1101,22 @@
     </div>
   </div>
 
+  <!-- Startup Bloat & Unused MCP Auditor Modal -->
+  <div class="modal-backdrop" id="auditModal">
+    <div class="modal" style="max-width: 640px;">
+      <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;margin-bottom:10px;">
+        <h2 style="margin:0;">🧹 Startup Context &amp; Unused MCP Auditor</h2>
+        <span class="badge cyan" id="auditGradeBadge">Scanning…</span>
+      </div>
+      <div id="auditBody" style="max-height:420px;overflow-y:auto;"></div>
+      <div class="modal-actions">
+        <button type="button" id="auditCopyCompactBtn" style="display:none;" data-tip-title="Copy Tailored /compact Command" data-tip="Copy an optimized /compact focus command that trims stale reads while preserving your active task context.">Copy /compact Focus</button>
+        <button type="button" id="rerunAuditBtn">Re-scan</button>
+        <button type="button" class="primary" id="closeAuditBtn">Close</button>
+      </div>
+    </div>
+  </div>
+
   <!-- Confirm /clear Safety Modal -->
   <div class="modal-backdrop" id="clearConfirmModal">
     <div class="modal" style="max-width: 440px;">
@@ -1123,7 +1142,7 @@
   </div>
 
   <script>
-    const UI_VERSION = "1.5.0";
+    const UI_VERSION = "1.6.0";
     const CIRC = 2 * Math.PI * 44;
     const IS_MCP_APP = window.parent && window.parent !== window;
     let state = {
@@ -1284,6 +1303,43 @@
       if (hrs > 0) return `Resets in ${hrs}h ${mins}m (${clock})`;
       return `Resets in ${mins}m ${secs}s (${clock})`;
     }
+    function fmtShortTtl(ms) {
+      if (ms <= 0) return "0s";
+      const totalSec = Math.ceil(ms / 1000);
+      if (totalSec < 60) return `${totalSec}s`;
+      const m = Math.floor(totalSec / 60);
+      const s = totalSec % 60;
+      return m < 10 && s > 0 ? `${m}m ${String(s).padStart(2, "0")}s` : `${m}m`;
+    }
+
+    function updatePromptCacheLine() {
+      const pc = state.snapshot?.promptCache;
+      const el = document.getElementById("ctxCacheLine");
+      const miniEl = document.getElementById("miniCache");
+      if (!el) return;
+      if (!pc || pc.status === "idle" || !pc.lastTurnMs) {
+        el.className = "pace-line idle";
+        el.textContent = "❄ Prompt cache idle";
+        if (miniEl) miniEl.textContent = "Idle";
+        return;
+      }
+      const remMs = pc.expiresAtMs ? Math.max(0, pc.expiresAtMs - Date.now()) : 0;
+      const warnBand = (pc.ttlMs || 300_000) >= 3_600_000 ? 5 * 60_000 : 90_000;
+      const brkNote = pc.breaks30dCount > 0 ? ` · ${pc.breaks30dCount} breaks (${fmtUsd(pc.breaks30dCostUsd)})` : "";
+      if (remMs > warnBand) {
+        el.className = "pace-line";
+        el.textContent = `🔥 Cache Warm · ${fmtShortTtl(remMs)} left (${pc.ttlLabel} TTL)${brkNote}`;
+        if (miniEl) miniEl.textContent = `🔥 ${fmtShortTtl(remMs)}`;
+      } else if (remMs > 0) {
+        el.className = "pace-line caution";
+        el.textContent = `⚠ Cache Expiring · ${fmtShortTtl(remMs)} left — send now to save ${fmtUsd(pc.estimatedRewriteUsd)}`;
+        if (miniEl) miniEl.textContent = `⚠ ${fmtShortTtl(remMs)}`;
+      } else {
+        el.className = "pace-line idle";
+        el.textContent = `❄ Cache Cold · next turn re-writes ~${fmtTok(pc.cachedContextTokens)} (~${fmtUsd(pc.estimatedRewriteUsd)})${brkNote}`;
+        if (miniEl) miniEl.textContent = "❄ Cold";
+      }
+    }
     function usageColor(usedPct) {
       if (usedPct >= 75) return "#ef4444";
       if (usedPct >= 50) return "#f59e0b";
@@ -1414,6 +1470,7 @@
       document.getElementById("ctxUsedLine").innerHTML = `Used: <strong>${fmtTok(ctx.usedTokens)}</strong> / ${fmtTok(ctx.windowSize)} tokens`;
       document.getElementById("ctxModelLine").innerHTML = `Model: <strong>${esc(ctx.model)}</strong>${ctx.workspace ? " · " + esc(ctx.workspace) : ""}`;
       document.getElementById("ctxSourceLine").innerHTML = `Source: <strong>${ctx.source === "statusLine-live" ? "Live HUD" : ctx.source === "transcript-latest" ? "Latest Transcript" : "Idle"}</strong>`;
+      updatePromptCacheLine();
 
       const ctxBadge = document.getElementById("ctxHealthBadge");
       if (ctx.usedPercent >= 75) { ctxBadge.className = "badge red"; ctxBadge.textContent = "Run /handoff now"; }
@@ -1525,9 +1582,12 @@
     function renderWindowKpis(snap) {
       const w = snap.windows[state.activeWindow] || snap.windows.today;
       document.getElementById("kpiTotal").textContent = fmtTok(w.totalTokens);
-      document.getElementById("kpiTurns").textContent = `${w.turns} turn(s) · ${fmtTok(w.outputTokens)} output`;
+      const thinkBit = w.thinkingTokens > 0 ? ` · ${fmtTok(w.thinkingTokens)} thinking` : "";
+      document.getElementById("kpiTurns").textContent = `${w.turns} turn(s) · ${fmtTok(w.outputTokens)} out${thinkBit}`;
       document.getElementById("kpiCache").textContent = `${w.cacheHitRate}%`;
-      document.getElementById("kpiCacheSub").textContent = `${fmtTok(w.cacheRead)} cached / ${fmtTok(w.inputTokens + w.cacheWrite)} fresh`;
+      const pc = snap.promptCache;
+      const breakBit = pc?.breaks30dCount > 0 ? ` · ${pc.breaks30dCount} cold breaks (${fmtUsd(pc.breaks30dCostUsd)}/30d)` : "";
+      document.getElementById("kpiCacheSub").textContent = `${fmtTok(w.cacheRead)} cached / ${fmtTok(w.inputTokens + w.cacheWrite)} fresh${breakBit}`;
       document.getElementById("kpiCost").textContent = fmtUsd(w.costUsd);
       document.getElementById("kpiCostSub").textContent = `Avg ${w.turns ? fmtUsd(w.costUsd / w.turns) : "$0.00"} / turn`;
 
@@ -1671,11 +1731,17 @@
       bash_git_log: "Git Log Trim",
       bash_build: "Build Trim",
       bash_install: "Install Trim",
+      bash_list: "List Trim",
+      bash_gh_cli: "GH CLI Trim",
+      bash_container_log: "Log Dedup",
+      bash_container_list: "Container Trim",
+      bash_json_fetch: "JSON Summary",
       bash_cat_blocked: "Cat Guard",
       mcp_outline: "MCP Outline",
       mcp_read_symbol: "MCP Symbol",
       mcp_read_batch: "MCP Batch",
       mcp_find_and_read: "1-Turn Find",
+      mcp_query_log: "Log Query",
     };
 
     function renderSavingsMix(savings) {
@@ -1740,6 +1806,7 @@
                   <span>Cache Rd: <strong style="color:#67e8f9;">${fmtTok(s.cacheRead)}</strong></span>
                   <span>Cache Wr: <strong style="color:#c4b5fd;">${fmtTok(s.cacheWrite)}</strong></span>
                   <span>Output: <strong style="color:#fbbf24;">${fmtTok(s.outputTokens)}</strong></span>
+                  ${s.thinkingTokens > 0 ? `<span>Thinking: <strong style="color:#f472b6;">${fmtTok(s.thinkingTokens)}</strong></span>` : ""}
                   <span>Avg/Turn: <strong>${fmtTok(avgT)}</strong></span>
                   ${durMins ? `<span>Duration: <strong>${durMins}m</strong></span>` : ""}
                 </div>
@@ -1950,7 +2017,7 @@
       const s = state.snapshot;
       if (!s) return;
       const md = [
-        `### ⚡ claude-turbo v1.4 Usage Snapshot`,
+        `### ⚡ claude-turbo v1.6 Usage Snapshot`,
         `- **Mode & Score**: ${s.mode || "balanced"} · **${s.efficiencyScore?.grade || "A"} (${s.efficiencyScore?.score ?? 90}/100)**`,
         `- **Active Context**: ${Math.round(s.activeContext.remainingPercent)}% free (${fmtTok(s.activeContext.remainingTokens)} left${s.activeContext.estTurnsLeft != null ? `, ~${s.activeContext.estTurnsLeft} turns` : ""})`,
         `- **5-Hour Quota**: ${Math.round(s.quotas.fiveHour.remainingPercent)}% left (${s.burnRate?.message || ""})`,
@@ -2200,6 +2267,81 @@
     document.getElementById("guideBtn").addEventListener("click", () => guideModal.classList.add("open"));
     document.getElementById("closeGuideBtn").addEventListener("click", () => guideModal.classList.remove("open"));
 
+    // Startup Context & Unused MCP Bloat Auditor Modal
+    const auditModal = document.getElementById("auditModal");
+    let lastAuditCompactCmd = "";
+    async function runUiAudit() {
+      auditModal.classList.add("open");
+      const body = document.getElementById("auditBody");
+      const badge = document.getElementById("auditGradeBadge");
+      const copyBtn = document.getElementById("auditCopyCompactBtn");
+      body.innerHTML = `<div class="empty-msg">Scanning CLAUDE.md, skills, agents, MCP configs &amp; 30-day tool invocations…</div>`;
+      badge.className = "badge cyan";
+      badge.textContent = "Scanning…";
+      copyBtn.style.display = "none";
+      try {
+        let rep;
+        if (IS_MCP_APP) rep = await mcpCallTool("turbo_audit_bloat", { demo: state.demoMode });
+        else rep = await (await fetch(state.demoMode ? "/api/audit?demo=1" : "/api/audit")).json();
+        lastAuditCompactCmd = rep.suggestedCompactCmd || "";
+        if (lastAuditCompactCmd) copyBtn.style.display = "inline-block";
+        badge.className = rep.healthScore >= 80 ? "badge green" : rep.healthScore >= 60 ? "badge amber" : "badge red";
+        badge.textContent = `Grade ${rep.grade} · ~${fmtTok(rep.baselineTokens)}/turn`;
+
+        const b = rep.breakdown || {};
+        const mcpRows = (rep.mcpServers || [])
+          .map(
+            (m) => `
+              <div class="doc-row">
+                <div><strong>${esc(m.name)}</strong> <span style="color:var(--muted);font-size:11px;">(${esc(m.scope)})</span></div>
+                <div style="display:flex;align-items:center;gap:6px;">
+                  <span style="font-family:var(--mono);font-size:11px;color:var(--muted);">${m.calls30d} calls/30d · ~${m.estStartupTokens}t</span>
+                  ${m.unused ? `<span class="badge amber">Unused 30d</span>` : `<span class="badge green">Active</span>`}
+                </div>
+              </div>`
+          )
+          .join("");
+
+        const recRows = (rep.recommendations || [])
+          .map((r) => {
+            const cls = r.severity === "warn" ? "warn" : r.severity === "good" ? "good" : "";
+            const sav = r.estSavingsPerTurn > 0 ? ` <strong>(~${fmtTok(r.estSavingsPerTurn)}/turn)</strong>` : "";
+            return `
+              <div class="opt-tip ${cls}">
+                <div><strong>${esc(r.title)}</strong>${sav}</div>
+                <div style="color:var(--muted);margin-top:2px;">${esc(r.detail)}</div>
+                <div style="color:#67e8f9;font-size:11px;margin-top:3px;">Fix: ${esc(r.fixHint)}</div>
+              </div>`;
+          })
+          .join("");
+
+        body.innerHTML = `
+          <div class="savings-chips" style="margin-bottom:10px;">
+            <span class="sav-chip">Fixed Tax: <strong>~${rep.baselineTokens.toLocaleString()} tok/turn</strong></span>
+            <span class="sav-chip">CLAUDE.md: <strong>${b.rules || 0}t</strong></span>
+            <span class="sav-chip">MCP: <strong>${b.mcpServers || 0}t</strong></span>
+            <span class="sav-chip">Skills: <strong>${b.skills || 0}t</strong></span>
+            <span class="sav-chip">Agents: <strong>${b.agents || 0}t</strong></span>
+            <span class="sav-chip">30d Sessions: <strong>${rep.scannedSessions30d || 0}</strong></span>
+          </div>
+          ${mcpRows ? `<div class="card-label" style="margin:8px 0 6px;">MCP Servers &amp; 30-Day Activity (Read-Only)</div>${mcpRows}` : ""}
+          <div class="card-label" style="margin:10px 0 6px;">Ranked Cleanup Recommendations (Non-Destructive)</div>
+          ${recRows}
+        `;
+      } catch (err) {
+        badge.className = "badge red";
+        badge.textContent = "Error";
+        body.innerHTML = `<div class="empty-msg">${esc(err.message)}</div>`;
+      }
+    }
+    document.getElementById("auditBtn").addEventListener("click", runUiAudit);
+    document.getElementById("rerunAuditBtn").addEventListener("click", runUiAudit);
+    document.getElementById("closeAuditBtn").addEventListener("click", () => auditModal.classList.remove("open"));
+    document.getElementById("auditCopyCompactBtn").addEventListener("click", async () => {
+      const ok = await copyText(lastAuditCompactCmd);
+      showToast(ok ? "Copied focused /compact command!" : "Copy blocked in sandbox");
+    });
+
     // Local Prompt Optimizer & Secret Check Modal
     const optModal = document.getElementById("optimizeModal");
     const optInput = document.getElementById("optInput");
@@ -2262,6 +2404,7 @@
       if (e.key === "Escape") {
         modal.classList.remove("open");
         doctorModal.classList.remove("open");
+        auditModal.classList.remove("open");
         guideModal.classList.remove("open");
         optModal.classList.remove("open");
         clearConfirmModal.classList.remove("open");
@@ -2271,6 +2414,7 @@
       if (e.key === "?") { guideModal.classList.toggle("open"); return; }
       const k = e.key.toLowerCase();
       if (k === "p") { optModal.classList.add("open"); setTimeout(() => optInput.focus(), 50); }
+      else if (k === "a") runUiAudit();
       else if (k === "r") { fetchData(); showToast("Refreshed"); }
       else if (k === "d") { state.demoMode = !state.demoMode; fetchData(); }
       else if (k === "m") setCompactMode(!state.compactMode);
@@ -2369,6 +2513,7 @@
       if (el && state.snapshot?.quotas?.fiveHour?.resetsAtMs) {
         el.textContent = fmtCountdown(state.snapshot.quotas.fiveHour.resetsAtMs);
       }
+      updatePromptCacheLine();
     }, 1000);
 
     window.addEventListener("resize", () => {
@@ -2412,7 +2557,7 @@
         try {
           const initRes = await mcpSendRequest("ui/initialize", {
             protocolVersion: "2026-01-26",
-            appInfo: { name: "claude-turbo", version: "1.5.0" },
+            appInfo: { name: "claude-turbo", version: "1.6.0" },
             appCapabilities: {
               availableDisplayModes: ["inline", "fullscreen", "pip"],
             },

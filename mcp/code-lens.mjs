@@ -6,6 +6,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import readline from "node:readline";
+import { buildDemoBloatAudit, runBloatAudit } from "../lib/bloat-auditor.mjs";
 import {
   buildGitBrief,
   buildImpactMap,
@@ -27,6 +28,7 @@ import {
   updateSettingsAction,
 } from "../lib/dashboard-actions.mjs";
 import { runDoctorChecks } from "../lib/doctor.mjs";
+import { querySavedLog } from "../lib/log-search.mjs";
 import { optimizePrompt } from "../lib/prompt-optimizer.mjs";
 import { pushCommandToClaudeApp } from "../lib/push-to-claude.mjs";
 import { checkSensitiveFilePath } from "../lib/secret-guard.mjs";
@@ -34,7 +36,7 @@ import { buildDashboardSnapshot } from "../lib/usage-scanner.mjs";
 
 const SERVER_INFO = {
   name: "code-lens",
-  version: "1.5.0",
+  version: "1.6.0",
 };
 
 export const DASHBOARD_UI_URI = "ui://claude-turbo/dashboard";
@@ -172,6 +174,20 @@ const TOOLS = [
     },
   },
   {
+    name: "query_log",
+    description: "Query/deduplicate saved truncated command logs (~/.claude-turbo/logs) by error summary, regex/text, or tail.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        log_file: { type: "string", description: "Saved cmd-*.log filename (default: latest)." },
+        mode: { type: "string", enum: ["errors", "search", "tail", "list"], description: "Query mode (default errors or search)." },
+        query: { type: "string", description: "Substring or regex to search." },
+        regex: { type: "boolean" },
+        max_matches: { type: "integer", description: "Max entries/lines (default 30)." },
+      },
+    },
+  },
+  {
     name: "show_dashboard",
     title: "Claude Turbo Dashboard",
     description: "Open interactive Claude Turbo Token Usage, Quota Left, Burn Forecast & Controls UI inside Claude.",
@@ -285,6 +301,18 @@ const TOOLS = [
     },
     _meta: { ui: { visibility: ["app"] } },
   },
+  {
+    name: "turbo_audit_bloat",
+    description: "Audit startup context token tax (CLAUDE.md, skills, agents, MCP servers & 30d usage) from UI.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        demo: { type: "boolean" },
+        projectDir: { type: "string" },
+      },
+    },
+    _meta: { ui: { visibility: ["app"] } },
+  },
 ];
 
 function send(msg) {
@@ -356,6 +384,35 @@ function handleToolCall(name, args = {}) {
         dryRun: Boolean(args.dryRun),
       });
       return { isError: !res.ok, content: [{ type: "text", text: res.message || res.error || "Done" }], structuredContent: res };
+    }
+
+    if (name === "turbo_audit_bloat") {
+      const report = args.demo ? buildDemoBloatAudit() : runBloatAudit({ projectDir: args.projectDir || undefined });
+      return {
+        content: [{ type: "text", text: `Startup audit: ~${report.baselineTokens} tokens/turn (Grade ${report.grade}, ${report.counts.unusedMcpServers} unused MCP).` }],
+        structuredContent: report,
+      };
+    }
+
+    if (name === "query_log") {
+      const res = querySavedLog({
+        logFile: args.log_file,
+        mode: args.mode,
+        query: args.query,
+        regex: Boolean(args.regex),
+        maxMatches: args.max_matches,
+      });
+      const saved = Math.max(0, estimateTokens(res.rawChars) - estimateTokens(res.compressedChars));
+      if (res.ok && saved > 50) {
+        recordMetric({
+          kind: "mcp_query_log",
+          file: res.logName || "cmd.log",
+          rawTokens: estimateTokens(res.rawChars),
+          compressedTokens: estimateTokens(res.compressedChars),
+          savedTokens: saved,
+        });
+      }
+      return { isError: !res.ok, content: [{ type: "text", text: res.text }] };
     }
 
     if (name === "repo_map") {
@@ -541,21 +598,6 @@ function handleReadResource(uri) {
       ],
     };
   }
-  if (name === "claude-turbo-find") {
-    const sym = String(args?.symbol || "").trim();
-    return {
-      description: "Find and read symbol implementation in one fast code-lens call.",
-      messages: [
-        {
-          role: "user",
-          content: {
-            type: "text",
-            text: `Call code-lens \`find_and_read\` with query="${sym}" and briefly explain how it works and where it is used.`,
-          },
-        },
-      ],
-    };
-  }
   return null;
 }
 
@@ -606,6 +648,12 @@ const PROMPTS = [
     arguments: [
       { name: "symbol", description: "Function, class, or identifier to locate and read.", required: true },
     ],
+  },
+  {
+    name: "claude-turbo-audit",
+    title: "🧹 Audit Startup Context & Unused MCP Bloat",
+    description: "Inspect fixed per-turn tokens eaten by CLAUDE.md, skills, agents, and MCP servers unused in 30 days.",
+    arguments: [],
   },
 ];
 
@@ -702,6 +750,25 @@ function handleGetPrompt(name, args = {}) {
           content: {
             type: "text",
             text: `Call code-lens \`find_and_read\` with query="${sym}" and briefly explain how it works and where it is used.`,
+          },
+        },
+      ],
+    };
+  }
+  if (name === "claude-turbo-audit") {
+    const rep = runBloatAudit();
+    const recLines = rep.recommendations
+      .slice(0, 4)
+      .map((r) => `- ${r.title}: ${r.detail}`)
+      .join("\n");
+    return {
+      description: "Startup context bloat & unused MCP server audit.",
+      messages: [
+        {
+          role: "user",
+          content: {
+            type: "text",
+            text: `Here is my local claude-turbo startup context audit (Grade ${rep.grade}, ~${rep.baselineTokens} tokens/turn across ${rep.counts.mcpServers} MCP server(s), ${rep.counts.skills} skills, ${rep.counts.agents} agents):\n\n${recLines}\n\nSummarize the top 2 highest-ROI cleanups I should make safely (do not delete any files without asking me first).`,
           },
         },
       ],

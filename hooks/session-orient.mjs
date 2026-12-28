@@ -60,7 +60,7 @@ async function main() {
 
     const cwd = payload.cwd || process.cwd();
     pruneStaleSessions(7);
-    const lines = [`[claude-turbo v1.4 | ${path.basename(cwd)}]`];
+    const lines = [`[claude-turbo v1.6 | ${path.basename(cwd)}]`];
 
     // Single fast git call for both branch and dirty file count (2x faster SessionStart)
     const gitPorcelain = safeExec("git status -b --porcelain=v1", cwd);
@@ -98,7 +98,7 @@ async function main() {
     }
 
     lines.push(
-      "Tools: code-lens (find_and_read, read_batch, repo_map, file_outline, impact_map, git_brief) before full Read; delegate broad searches to `scout` (Haiku)."
+      "Tools: code-lens (find_and_read, read_batch, repo_map, file_outline, impact_map, git_brief, query_log) before full Read; delegate broad searches to `scout` (Haiku)."
     );
 
     process.stdout.write(lines.join("\n") + "\n");
