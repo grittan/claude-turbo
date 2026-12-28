@@ -103,7 +103,7 @@ Run `node cli/turbo.mjs benchmark` on any repo to measure your own savings:
 ## 🚀 Quick Start
 
 ### Option 1 — One-Click Installer (Recommended)
-Download **`claude-turbo-v1.4.1.zip`** from the [Releases page](https://github.com/grittan/claude-turbo/releases), extract it anywhere you'd like to keep it, and run:
+Download **`claude-turbo-v1.4.2.zip`** from the [Releases page](https://github.com/grittan/claude-turbo/releases), extract it anywhere you'd like to keep it, and run:
 
 - **Windows**: Double-click **`install.bat`** *(checks Node.js 18+, installs globally for Claude Code + Claude Desktop, runs health check, optionally adds Desktop shortcuts, and launches the live dashboard)*.
 - **macOS / Linux**:

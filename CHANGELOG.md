@@ -2,6 +2,22 @@
 
 All notable changes to **claude-turbo** are documented in this file.
 
+## [1.4.2] — 2026-12-28
+
+### Security & Hardening
+- **Dashboard HTTP CSRF & DNS-Rebinding Defense (`ui/server.mjs`)**: Validates `Host`, `Origin`, and `Sec-Fetch-Site` headers on the local `127.0.0.1` server (returning `403` to cross-site browser requests or DNS-rebinding hosts) and adds `Content-Security-Policy`, `X-Frame-Options: DENY`, `X-Content-Type-Options: nosniff`, and `Referrer-Policy: no-referrer` headers.
+- **Closed `code-lens` MCP Secret-Bypass Gap (`mcp/code-lens.mjs`, `lib/code-analyzer.mjs`)**: `file_outline`, `read_symbol`, `read_batch`, `smart_search`, `find_and_read`, `repo_map`, and `impact_map` now respect `secretGuard` and skip/block `.env`, `.pem`, `.key`, `id_rsa`, and `credentials.json` (directing Claude to built-in `Read` so the user gets an explicit `ask` confirmation), while still allowing `.env.example`.
+- **Stronger Destructive-Command & Secret Detection (`lib/secret-guard.mjs`)**: Added detection for `rm -fr /`, `sudo rm -rf /`, `rm -rf / --no-preserve-root`, `git push origin main --force` (branch before flag), chained `cd dir && git reset --hard`, and Google API keys (`AIza...`), while keeping normal safe commands (`rm -rf dist`, `--force-with-lease`) untouched.
+- **Private Auto-Pruned Command Logs (`hooks/cmd-wrap.mjs`)**: Truncated raw command logs are now stored under `~/.claude-turbo/logs/` with `0600` permissions (auto-pruned to the 10 newest files) instead of world-readable `/tmp`.
+- **Prototype-Pollution Guard & Input Bounds (`lib/config.mjs`, `lib/dashboard-actions.mjs`)**: Ignores `__proto__`/`constructor`/`prototype` keys in config merges and clamps numeric budget updates against negative/`NaN` inputs.
+
+### Reliability & Compatibility
+- **Atomic JSON State Writes (`lib/config.mjs` & hooks)**: Switched `totals.json`, `config.json`, `live-state.json`, session read/monitor states, project memory, and outline cache to atomic temp-file + rename writes so parallel Claude Code tool calls can never corrupt state files.
+- **Non-Breaking Deny Rules & Clean Uninstall (`templates/settings.deny.json`, `cli/turbo.mjs`)**: Moved `dist/`, `build/`, and lockfiles out of hard `permissions.deny` so `pre-tool-guard` still blocks unbounded dumps (99% savings) while allowing targeted `Read(offset, limit)` if explicitly requested; `uninstall` now cleanly removes managed `permissions.deny` entries too while preserving custom user rules.
+- **Faster `pre-compact.mjs` & ReDoS Guard**: Combined 2 git spawns into 1 (`git status -b --porcelain=v1`) and capped custom regex query lengths in `smart_search`.
+
+---
+
 ## [1.4.1] — 2026-12-28
 
 ### Fixed

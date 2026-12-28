@@ -26,9 +26,16 @@ async function main() {
     const payload = raw.trim() ? JSON.parse(raw) : {};
     const cwd = payload.cwd || process.cwd();
 
-    const branch = safeExec("git rev-parse --abbrev-ref HEAD", cwd);
-    const status = safeExec("git status --short", cwd);
+    const porcelain = safeExec("git status -b --porcelain=v1", cwd);
     const diffStat = safeExec("git diff --stat", cwd);
+    let branch = "";
+    let statusLines = [];
+    if (porcelain) {
+      const pLines = porcelain.split(/\r?\n/).filter(Boolean);
+      const bm = (pLines[0] || "").match(/^##\s+([^\s.]+)/);
+      branch = bm ? bm[1] : "";
+      statusLines = pLines.slice(1, 21);
+    }
 
     const out = [
       "[claude-turbo compaction directive]",
@@ -41,8 +48,7 @@ async function main() {
     ];
 
     if (branch) out.push(`\nLive Git Ground Truth (branch: ${branch}):`);
-    if (status) {
-      const statusLines = status.split(/\r?\n/).slice(0, 20);
+    if (statusLines.length > 0) {
       out.push("Modified/untracked:\n" + statusLines.join("\n"));
     }
     if (diffStat) {

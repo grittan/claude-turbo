@@ -17,7 +17,7 @@ import {
   readSymbolSlice,
   smartSearch,
 } from "../lib/code-analyzer.mjs";
-import { PLUGIN_ROOT, estimateTokens, recordMetric } from "../lib/config.mjs";
+import { PLUGIN_ROOT, estimateTokens, loadConfig, recordMetric } from "../lib/config.mjs";
 import {
   applyModeAction,
   buildDemoSnapshot,
@@ -28,11 +28,12 @@ import {
 } from "../lib/dashboard-actions.mjs";
 import { runDoctorChecks } from "../lib/doctor.mjs";
 import { optimizePrompt } from "../lib/prompt-optimizer.mjs";
+import { checkSensitiveFilePath } from "../lib/secret-guard.mjs";
 import { buildDashboardSnapshot } from "../lib/usage-scanner.mjs";
 
 const SERVER_INFO = {
   name: "code-lens",
-  version: "1.4.1",
+  version: "1.4.2",
 };
 
 export const DASHBOARD_UI_URI = "ui://claude-turbo/dashboard";
@@ -347,6 +348,21 @@ function handleToolCall(name, args = {}) {
 
     if (name === "file_outline") {
       const target = resolveTargetPath(args.path);
+      const cfg = loadConfig();
+      if (cfg.secretGuard?.enabled !== false && cfg.secretGuard?.protectSensitiveFiles !== false) {
+        const sens = checkSensitiveFilePath(target);
+        if (sens.sensitive) {
+          return {
+            isError: true,
+            content: [
+              {
+                type: "text",
+                text: `[claude-turbo secret guard] Blocked code-lens outline of ${sens.reason}. Use built-in Read so the user can explicitly confirm, or inspect .env.example instead.`,
+              },
+            ],
+          };
+        }
+      }
       if (!fs.existsSync(target)) {
         return { isError: true, content: [{ type: "text", text: `File not found: ${target}` }] };
       }
@@ -370,6 +386,21 @@ function handleToolCall(name, args = {}) {
 
     if (name === "read_symbol") {
       const target = resolveTargetPath(args.path);
+      const cfg = loadConfig();
+      if (cfg.secretGuard?.enabled !== false && cfg.secretGuard?.protectSensitiveFiles !== false) {
+        const sens = checkSensitiveFilePath(target);
+        if (sens.sensitive) {
+          return {
+            isError: true,
+            content: [
+              {
+                type: "text",
+                text: `[claude-turbo secret guard] Blocked code-lens read of ${sens.reason}. Use built-in Read so the user can explicitly confirm, or inspect .env.example instead.`,
+              },
+            ],
+          };
+        }
+      }
       if (!fs.existsSync(target)) {
         return { isError: true, content: [{ type: "text", text: `File not found: ${target}` }] };
       }

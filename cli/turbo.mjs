@@ -239,7 +239,16 @@ function cmdInstall(flags) {
   const denyRules = denyTemplate.permissions?.deny || [];
 
   settings.permissions = settings.permissions || {};
-  const existingDeny = Array.isArray(settings.permissions.deny) ? settings.permissions.deny : [];
+  const legacyBroadDeny = new Set([
+    "Read(./dist/**)",
+    "Read(./build/**)",
+    "Read(./**/package-lock.json)",
+    "Read(./**/yarn.lock)",
+    "Read(./**/pnpm-lock.yaml)",
+  ]);
+  const existingDeny = (Array.isArray(settings.permissions.deny) ? settings.permissions.deny : []).filter(
+    (r) => !legacyBroadDeny.has(r)
+  );
   settings.permissions.deny = Array.from(new Set([...existingDeny, ...denyRules]));
 
   settings.hooks = settings.hooks || {};
@@ -333,6 +342,20 @@ function cmdUninstall(flags) {
 
   if (fs.existsSync(targets.settingsPath)) {
     const settings = readJsonSafe(targets.settingsPath, {});
+    const denyTemplate = readJsonSafe(path.join(PLUGIN_ROOT, "templates", "settings.deny.json"), {});
+    const managedDeny = new Set([
+      ...(denyTemplate.permissions?.deny || []),
+      "Read(./dist/**)",
+      "Read(./build/**)",
+      "Read(./**/package-lock.json)",
+      "Read(./**/yarn.lock)",
+      "Read(./**/pnpm-lock.yaml)",
+    ]);
+    if (Array.isArray(settings.permissions?.deny)) {
+      settings.permissions.deny = settings.permissions.deny.filter((r) => !managedDeny.has(r));
+      if (settings.permissions.deny.length === 0) delete settings.permissions.deny;
+      if (Object.keys(settings.permissions).length === 0) delete settings.permissions;
+    }
     if (settings.hooks) {
       for (const [ev, list] of Object.entries(settings.hooks)) {
         if (Array.isArray(list)) {
@@ -346,7 +369,7 @@ function cmdUninstall(flags) {
       delete settings.statusLine;
     }
     writeJsonFile(targets.settingsPath, settings, dryRun);
-    console.log(`  ✓ Removed claude-turbo hooks & statusLine from ${targets.settingsPath}`);
+    console.log(`  ✓ Removed claude-turbo hooks, deny rules & statusLine from ${targets.settingsPath}`);
   }
 
   if (fs.existsSync(targets.mcpPath)) {

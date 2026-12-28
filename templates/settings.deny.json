@@ -2,16 +2,11 @@
   "permissions": {
     "deny": [
       "Read(./node_modules/**)",
-      "Read(./dist/**)",
-      "Read(./build/**)",
       "Read(./.next/**)",
       "Read(./coverage/**)",
       "Read(./target/**)",
       "Read(./__pycache__/**)",
       "Read(./.git/**)",
-      "Read(./**/package-lock.json)",
-      "Read(./**/yarn.lock)",
-      "Read(./**/pnpm-lock.yaml)",
       "Read(./**/*.min.js)",
       "Read(./**/*.min.css)",
       "Read(./**/*.map)"

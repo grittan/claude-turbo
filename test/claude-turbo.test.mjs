@@ -459,6 +459,70 @@ describe("lifecycle hooks & statusLine", () => {
     });
     assert.equal(JSON.parse(rCurlPipe.stdout).hookSpecificOutput.permissionDecision, "ask");
 
+    // 8b. Hardened bypass variants & zero false positives on safe commands
+    const rRmFr = spawnSync(process.execPath, [hookScript], {
+      input: JSON.stringify({ tool_name: "Bash", tool_input: { command: "sudo rm -fr / --no-preserve-root" }, cwd: tmpRoot }),
+      encoding: "utf8",
+      env,
+    });
+    assert.equal(JSON.parse(rRmFr.stdout).hookSpecificOutput.permissionDecision, "deny");
+
+    const rRmDist = spawnSync(process.execPath, [hookScript], {
+      input: JSON.stringify({ tool_name: "Bash", tool_input: { command: "rm -rf dist" }, cwd: tmpRoot }),
+      encoding: "utf8",
+      env,
+    });
+    assert.equal(rRmDist.stdout.trim(), "", "safe rm -rf dist must NOT be blocked");
+
+    const rForceMainAfter = spawnSync(process.execPath, [hookScript], {
+      input: JSON.stringify({ tool_name: "Bash", tool_input: { command: "git push origin main --force" }, cwd: tmpRoot }),
+      encoding: "utf8",
+      env,
+    });
+    assert.equal(JSON.parse(rForceMainAfter.stdout).hookSpecificOutput.permissionDecision, "ask");
+
+    const rForceLease = spawnSync(process.execPath, [hookScript], {
+      input: JSON.stringify({ tool_name: "Bash", tool_input: { command: "git push --force-with-lease origin main" }, cwd: tmpRoot }),
+      encoding: "utf8",
+      env,
+    });
+    assert.equal(rForceLease.stdout.trim(), "", "--force-with-lease should pass untouched");
+
+    const rChainedReset = spawnSync(process.execPath, [hookScript], {
+      input: JSON.stringify({ tool_name: "Bash", tool_input: { command: "cd app && git reset --hard HEAD~1" }, cwd: tmpRoot }),
+      encoding: "utf8",
+      env,
+    });
+    assert.equal(JSON.parse(rChainedReset.stdout).hookSpecificOutput.permissionDecision, "ask");
+
+    const fakeGoogleKey = "AIza" + "SyDummyKeyValueForUnitTest123456789";
+    const rGoogleSecret = spawnSync(process.execPath, [hookScript], {
+      input: JSON.stringify({ tool_name: "Edit", tool_input: { file_path: "app.js", new_string: `const g = "${fakeGoogleKey}";` }, cwd: tmpRoot }),
+      encoding: "utf8",
+      env,
+    });
+    assert.equal(JSON.parse(rGoogleSecret.stdout).hookSpecificOutput.permissionDecision, "ask");
+
+    // 8c. MCP code-lens must also refuse/skip .env files (no secret-guard bypass)
+    const secRepo = path.join(tmpRoot, "sec-repo");
+    fs.mkdirSync(secRepo, { recursive: true });
+    fs.writeFileSync(path.join(secRepo, ".env"), "SECRET_TOKEN=supersecret123\n");
+    fs.writeFileSync(path.join(secRepo, ".env.example"), "SECRET_TOKEN=placeholder\n");
+    const searchSec = smartSearch(secRepo, { query: "SECRET_TOKEN" });
+    assert.doesNotMatch(searchSec, /supersecret123/, "code-lens smart_search must skip .env");
+    assert.match(searchSec, /\.env\.example/, "code-lens smart_search should still index .env.example");
+
+    const mcpEnvProbe = spawnSync(process.execPath, [path.join(PLUGIN_ROOT, "mcp", "code-lens.mjs")], {
+      input:
+        JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/call", params: { name: "read_symbol", arguments: { path: path.join(secRepo, ".env") } } }) +
+        "\n",
+      encoding: "utf8",
+      env,
+    });
+    const mcpEnvResp = JSON.parse(mcpEnvProbe.stdout.trim());
+    assert.equal(mcpEnvResp.result.isError, true);
+    assert.match(mcpEnvResp.result.content[0].text, /secret guard/i);
+
     // 9. Project memory learns verified test commands cleanly
     const prevEnv = process.env.CLAUDE_TURBO_STATE_DIR;
     process.env.CLAUDE_TURBO_STATE_DIR = stateDir;
@@ -696,7 +760,7 @@ describe("usage-scanner & Web Dashboard UI server", () => {
       const snapRes = await fetch(`${url}/api/snapshot`);
       const snap = await snapRes.json();
       assert.equal(snap.hasRealData, true);
-      assert.equal(snap.version, "1.4.1");
+      assert.equal(snap.version, "1.4.2");
       assert.equal(snap.mode, "balanced");
       assert.ok(snap.plainSummary && typeof snap.plainSummary.text === "string");
       assert.ok(typeof snap.activeContext.estTurnsLeft === "number");
@@ -743,8 +807,31 @@ describe("usage-scanner & Web Dashboard UI server", () => {
       // Verify /api/doctor endpoint
       const docRes = await fetch(`${url}/api/doctor`);
       const doc = await docRes.json();
-      assert.equal(doc.version, "1.4.1");
+      assert.equal(doc.version, "1.4.2");
       assert.ok(Array.isArray(doc.checks) && doc.checks.length >= 6);
+
+      // Verify HTTP CSRF & DNS-rebinding defenses (cross-origin POST & cross-site fetch blocked with 403)
+      const csrfRes = await fetch(`${url}/api/settings`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json", Origin: "https://evil.example" },
+        body: JSON.stringify({ secretGuard: false }),
+      });
+      assert.equal(csrfRes.status, 403, "cross-origin POST must be rejected");
+
+      const crossSiteRes = await fetch(`${url}/api/snapshot`, {
+        headers: { "Sec-Fetch-Site": "cross-site" },
+      });
+      assert.equal(crossSiteRes.status, 403, "cross-site browser fetch must be rejected");
+
+      // Verify negative/NaN budget inputs are clamped safely instead of corrupting config
+      const badBudgetRes = await fetch(`${url}/api/budget`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ plan: "pro", fiveHourTokens: -999, monthlyUsdBudget: "NaN" }),
+      });
+      const safeBudget = await badBudgetRes.json();
+      assert.equal(safeBudget.budget.fiveHourTokens, 2_500_000);
+      assert.equal(safeBudget.budget.monthlyUsdBudget, 20);
 
       // Verify SSE /api/stream emits an initial snapshot event
       const ac = new AbortController();
@@ -836,6 +923,7 @@ describe("CLI installer idempotency & clean uninstall", () => {
     assert.equal(afterSettings.customKey, true);
     assert.equal(afterSettings.hooks, undefined);
     assert.equal(afterSettings.statusLine, undefined);
+    assert.equal(afterSettings.permissions, undefined, "uninstall must cleanly remove managed deny rules");
 
     const afterDesk = JSON.parse(fs.readFileSync(fakeDesktopCfg, "utf8"));
     assert.ok(afterDesk.mcpServers.existing);

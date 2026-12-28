@@ -7,7 +7,7 @@
 
 import fs from "node:fs";
 import path from "node:path";
-import { estimateTokens, getStateDir, loadConfig } from "../lib/config.mjs";
+import { atomicWriteFileSync, estimateTokens, getStateDir, loadConfig } from "../lib/config.mjs";
 import { recordVerifiedCommand } from "../lib/project-memory.mjs";
 
 async function readStdin() {
@@ -163,7 +163,7 @@ async function main() {
       }
     }
 
-    fs.writeFileSync(sessionFile, JSON.stringify(state), "utf8");
+    atomicWriteFileSync(sessionFile, JSON.stringify(state));
 
     if (notes.length > 0) {
       process.stdout.write(

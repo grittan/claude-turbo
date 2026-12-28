@@ -11,7 +11,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { classifyCommand } from "../lib/cmd-compress.mjs";
 import { extractOutline, formatOutline } from "../lib/code-analyzer.mjs";
-import { PLUGIN_ROOT, estimateTokens, getStateDir, loadConfig, recordMetric } from "../lib/config.mjs";
+import { PLUGIN_ROOT, atomicWriteFileSync, estimateTokens, getStateDir, loadConfig, recordMetric } from "../lib/config.mjs";
 import { isNoisyFile } from "../lib/ignore.mjs";
 import { checkDangerousBashCommand, checkSensitiveFilePath, scanTextForSecrets } from "../lib/secret-guard.mjs";
 
@@ -45,7 +45,7 @@ function loadReadHistory(file) {
 
 function saveReadHistory(file, map) {
   try {
-    fs.writeFileSync(file, JSON.stringify(map), "utf8");
+    atomicWriteFileSync(file, JSON.stringify(map));
   } catch {
     // ignore state write errors
   }

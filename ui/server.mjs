@@ -46,13 +46,55 @@ function readJsonBody(req) {
   });
 }
 
+const SECURITY_HEADERS = {
+  "X-Content-Type-Options": "nosniff",
+  "X-Frame-Options": "DENY",
+  "Referrer-Policy": "no-referrer",
+  "Content-Security-Policy":
+    "default-src 'self'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src 'self' data:; connect-src 'self'; frame-ancestors 'none'",
+};
+
 function sendJson(res, statusCode, obj) {
   const body = JSON.stringify(obj);
   res.writeHead(statusCode, {
+    ...SECURITY_HEADERS,
     "Content-Type": "application/json; charset=utf-8",
     "Cache-Control": "no-store",
   });
   res.end(body);
+}
+
+// Defend local 127.0.0.1 dashboard against DNS rebinding and cross-site CSRF from random webpages
+function isAllowedLocalRequest(req, actualPort) {
+  const hostHdr = String(req.headers.host || "").toLowerCase().trim();
+  const allowedHosts = new Set([
+    `127.0.0.1:${actualPort}`,
+    `localhost:${actualPort}`,
+    `[::1]:${actualPort}`,
+    "127.0.0.1",
+    "localhost",
+  ]);
+  if (hostHdr && !allowedHosts.has(hostHdr)) {
+    return { ok: false, reason: "Invalid Host header (blocked DNS rebinding)." };
+  }
+
+  const fetchSite = String(req.headers["sec-fetch-site"] || "").toLowerCase();
+  if (fetchSite === "cross-site") {
+    return { ok: false, reason: "Cross-site browser request blocked." };
+  }
+
+  const origin = String(req.headers.origin || "").toLowerCase().trim();
+  if (origin) {
+    const allowedOrigins = new Set([
+      `http://127.0.0.1:${actualPort}`,
+      `http://localhost:${actualPort}`,
+      `http://[::1]:${actualPort}`,
+    ]);
+    if (!allowedOrigins.has(origin)) {
+      return { ok: false, reason: "Cross-origin request blocked." };
+    }
+  }
+  return { ok: true };
 }
 
 export function startDashboardServer(options = {}) {
@@ -99,23 +141,30 @@ export function startDashboardServer(options = {}) {
   heartbeat.unref();
 
   const server = http.createServer(async (req, res) => {
+    const addr = server.address();
+    const actualPort = typeof addr === "object" && addr ? addr.port : port;
+    const authCheck = isAllowedLocalRequest(req, actualPort);
+    if (!authCheck.ok) {
+      sendJson(res, 403, { error: authCheck.reason });
+      return;
+    }
+
     const url = new URL(req.url || "/", `http://${host}`);
 
     try {
       if (req.method === "GET" && (url.pathname === "/" || url.pathname === "/index.html")) {
         const html = fs.readFileSync(INDEX_HTML_PATH, "utf8");
-        res.writeHead(200, { "Content-Type": "text/html; charset=utf-8", "Cache-Control": "no-store" });
+        res.writeHead(200, { ...SECURITY_HEADERS, "Content-Type": "text/html; charset=utf-8", "Cache-Control": "no-store" });
         res.end(html);
         return;
       }
 
       if (req.method === "GET" && url.pathname === "/api/health") {
-        const addr = server.address();
         sendJson(res, 200, {
           ok: true,
           service: "claude-turbo-ui",
-          version: "1.4.1",
-          port: typeof addr === "object" ? addr?.port : port,
+          version: "1.4.2",
+          port: actualPort,
         });
         return;
       }
@@ -127,6 +176,7 @@ export function startDashboardServer(options = {}) {
 
       if (req.method === "GET" && url.pathname === "/api/stream") {
         res.writeHead(200, {
+          ...SECURITY_HEADERS,
           "Content-Type": "text/event-stream; charset=utf-8",
           "Cache-Control": "no-cache, no-transform",
           Connection: "keep-alive",
