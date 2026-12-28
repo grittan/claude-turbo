@@ -1,0 +1,46 @@
+{
+  "readGuard": {
+    "enabled": true,
+    "blockNoisyFiles": true,
+    "outlineThresholdLines": 400,
+    "outlineThresholdBytes": 28000,
+    "previewLineLimit": 120
+  },
+  "bashCompression": {
+    "enabled": true,
+    "permissionDecision": "allow",
+    "maxOutputChars": 8000,
+    "maxOutputLines": 150,
+    "saveFullLogOnTruncate": true
+  },
+  "contextMonitor": {
+    "enabled": true,
+    "largeOutputWarnChars": 14000,
+    "sessionWarnTokens": [65000, 115000]
+  },
+  "sessionOrient": {
+    "enabled": true,
+    "maxScriptsShown": 8
+  },
+  "autoWorkflows": {
+    "enabled": true,
+    "autoPlanFirst": true,
+    "autoSmartDebug": true,
+    "autoAuditDiff": true,
+    "autoHandoff": true,
+    "askBeforeClear": true,
+    "auditAfterFiles": 3,
+    "debugAfterFailures": 2,
+    "handoffContextPercent": 60
+  },
+  "metrics": {
+    "enabled": true
+  },
+  "budget": {
+    "plan": "pro",
+    "fiveHourTokens": 2500000,
+    "sevenDayTokens": 25000000,
+    "monthlyUsdBudget": 20,
+    "contextWindow": 200000
+  }
+}

@@ -1,0 +1,29 @@
+{
+  "name": "claude-turbo",
+  "version": "1.0.0",
+  "description": "Zero-dependency Claude Code optimizer: local AST/symbol MCP server, smart Read/Bash token-compression hooks, Haiku/Sonnet subagents, progressive skills, and telemetry.",
+  "type": "module",
+  "engines": {
+    "node": ">=18.0.0"
+  },
+  "bin": {
+    "claude-turbo": "./cli/turbo.mjs"
+  },
+  "scripts": {
+    "test": "node --test test/*.test.mjs",
+    "doctor": "node cli/turbo.mjs doctor",
+    "stats": "node cli/turbo.mjs stats",
+    "benchmark": "node cli/turbo.mjs benchmark",
+    "package": "node scripts/package-release.mjs",
+    "install:global": "node cli/turbo.mjs install --global",
+    "install:dry": "node cli/turbo.mjs install --global --dry-run"
+  },
+  "keywords": [
+    "claude-code",
+    "claude-plugin",
+    "mcp",
+    "token-optimization",
+    "developer-tools"
+  ],
+  "license": "MIT"
+}

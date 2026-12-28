@@ -1,0 +1,15 @@
+# Packaging & runtime artifacts
+dist/
+*.zip
+*.tgz
+*.log
+*.bak-*
+.claude-turbo-handoff.md
+
+# OS / editor files
+.DS_Store
+Thumbs.db
+desktop.ini
+.vscode/
+.idea/
+node_modules/

@@ -1,0 +1,520 @@
+import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { after, before, describe, test } from "node:test";
+import { classifyCommand, compressOutput } from "../lib/cmd-compress.mjs";
+import { buildRepoMap, extractOutline, formatOutline, readSymbolSlice, smartSearch } from "../lib/code-analyzer.mjs";
+import { PLUGIN_ROOT } from "../lib/config.mjs";
+import { buildDashboardSnapshot, scanClaudeTranscripts } from "../lib/usage-scanner.mjs";
+import { startDashboardServer } from "../ui/server.mjs";
+
+let tmpRoot;
+
+before(() => {
+  tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), "claude-turbo-test-"));
+});
+
+after(() => {
+  if (tmpRoot && fs.existsSync(tmpRoot)) {
+    fs.rmSync(tmpRoot, { recursive: true, force: true });
+  }
+});
+
+describe("code-analyzer", () => {
+  test("extracts TypeScript classes, methods, functions, and accurate line ranges", () => {
+    const sample = [
+      "import fs from 'node:fs';",
+      "",
+      "export interface Config {",
+      "  port: number;",
+      "}",
+      "",
+      "export class Server {",
+      "  start(port: number) {",
+      "    if (port < 0) {",
+      "      throw new Error('bad');",
+      "    }",
+      "    return port;",
+      "  }",
+      "}",
+      "",
+      "export async function bootApp(cfg: Config) {",
+      "  return new Server().start(cfg.port);",
+      "}",
+    ].join("\n");
+
+    const outline = extractOutline(sample, "src/server.ts");
+    assert.equal(outline.language, "ts");
+    assert.equal(outline.imports.length, 1);
+    const names = outline.symbols.map((s) => s.name);
+    assert.deepEqual(names, ["Config", "Server", "Server.start", "bootApp"]);
+
+    const serverSym = outline.symbols.find((s) => s.name === "Server");
+    assert.equal(serverSym.startLine, 7);
+    assert.equal(serverSym.endLine, 14);
+
+    const slice = readSymbolSlice(sample, "src/server.ts", { symbol: "bootApp", contextLines: 0 });
+    assert.equal(slice.found, true);
+    assert.match(slice.text, /16: export async function bootApp/);
+    assert.match(slice.text, /18: \}/);
+  });
+
+  test("extracts Python classes and indentation-scoped methods", () => {
+    const py = [
+      "import os",
+      "",
+      "class Worker:",
+      "    def run(self, x):",
+      "        return x * 2",
+      "",
+      "def helper():",
+      "    return True",
+    ].join("\n");
+
+    const outline = extractOutline(py, "worker.py");
+    assert.deepEqual(
+      outline.symbols.map((s) => [s.kind, s.name, s.startLine, s.endLine]),
+      [
+        ["class", "Worker", 3, 5],
+        ["method", "Worker.run", 4, 5],
+        ["fn", "helper", 7, 8],
+      ]
+    );
+    const formatted = formatOutline(outline);
+    assert.match(formatted, /L3-L5 \[class\]/);
+  });
+
+  test("repo_map and smart_search respect ignores and rank source files first", () => {
+    const repo = path.join(tmpRoot, "sample-repo");
+    fs.mkdirSync(path.join(repo, "src"), { recursive: true });
+    fs.mkdirSync(path.join(repo, "tests"), { recursive: true });
+    fs.mkdirSync(path.join(repo, "node_modules", "pkg"), { recursive: true });
+
+    fs.writeFileSync(path.join(repo, "src", "auth.js"), "export function verifyJwt(t) { return Boolean(t); }\n");
+    fs.writeFileSync(path.join(repo, "tests", "auth.test.js"), "verifyJwt('abc');\n");
+    fs.writeFileSync(path.join(repo, "node_modules", "pkg", "index.js"), "verifyJwt('ignored');\n");
+
+    const map = buildRepoMap(repo);
+    assert.match(map, /auth\.js/);
+    assert.match(map, /verifyJwt/);
+    assert.doesNotMatch(map, /node_modules/);
+
+    const search = smartSearch(repo, { query: "verifyJwt" });
+    assert.doesNotMatch(search, /node_modules/);
+    const srcPos = search.indexOf("src/auth.js");
+    const testPos = search.indexOf("tests/auth.test.js");
+    assert.ok(srcPos > 0 && testPos > srcPos, "source file should rank before test file");
+  });
+});
+
+describe("cmd-compress", () => {
+  test("classifies safe commands and rejects piped/chained/dangerous commands", () => {
+    assert.equal(classifyCommand("npx vitest run").wrappable, true);
+    assert.equal(classifyCommand("git diff HEAD").kind, "git-diff");
+    assert.equal(classifyCommand("pytest -q").kind, "test");
+    assert.equal(classifyCommand("pytest | head").wrappable, false);
+    assert.equal(classifyCommand("git status && rm -rf /").wrappable, false);
+    assert.equal(classifyCommand("vitest --watch").wrappable, false);
+    assert.equal(classifyCommand("rm -rf dist").wrappable, false);
+  });
+
+  test("compresses passing test output dramatically and preserves failing details", () => {
+    const passing = [
+      ...Array.from({ length: 120 }, (_, i) => `\x1b[32m✓\x1b[0m test case #${i + 1}`),
+      "Tests 120 passed (120)",
+      "Duration 1.12s",
+    ].join("\n");
+    const cPass = compressOutput(passing, { kind: "test", exitCode: 0 });
+    assert.ok(cPass.compressedChars < cPass.rawChars * 0.25);
+    assert.match(cPass.text, /120 passed/);
+
+    const failing = [
+      "✓ test ok 1",
+      "✓ test ok 2",
+      "FAIL src/math.test.ts > adds numbers",
+      "AssertionError: expected 5 to equal 4",
+      "  at src/math.test.ts:12:5",
+      "  at node_modules/vitest/dist/runner.js:99:10",
+    ].join("\n");
+    const cFail = compressOutput(failing, { kind: "test", exitCode: 1 });
+    assert.match(cFail.text, /AssertionError: expected 5 to equal 4/);
+    assert.match(cFail.text, /src\/math\.test\.ts:12:5/);
+    assert.doesNotMatch(cFail.text, /node_modules\/vitest/);
+  });
+
+  test("collapses lockfile diffs while keeping source code hunks", () => {
+    const diff = [
+      "diff --git a/src/app.js b/src/app.js",
+      "+const x = 42;",
+      "diff --git a/package-lock.json b/package-lock.json",
+      ...Array.from({ length: 100 }, (_, i) => `+  "pkg${i}": "1.0.0"`),
+    ].join("\n");
+    const c = compressOutput(diff, { kind: "git-diff", exitCode: 0 });
+    assert.match(c.text, /\+const x = 42;/);
+    assert.match(c.text, /lockfile\/generated diff omitted/);
+    assert.doesNotMatch(c.text, /pkg50/);
+  });
+});
+
+describe("MCP server code-lens & MCP App UI", () => {
+  test("speaks JSON-RPC 2.0 for code tools, MCP App ui:// resource, and app-only backend tools", () => {
+    const sampleFile = path.join(tmpRoot, "mcp-sample.js");
+    fs.writeFileSync(sampleFile, "export function greet(name) {\n  return `hi ${name}`;\n}\n");
+
+    const requests = [
+      { jsonrpc: "2.0", id: 1, method: "initialize", params: { protocolVersion: "2025-03-26", capabilities: {} } },
+      { jsonrpc: "2.0", method: "notifications/initialized" },
+      { jsonrpc: "2.0", id: 2, method: "tools/list" },
+      { jsonrpc: "2.0", id: 3, method: "tools/call", params: { name: "file_outline", arguments: { path: sampleFile } } },
+      { jsonrpc: "2.0", id: 4, method: "tools/call", params: { name: "read_symbol", arguments: { path: sampleFile, symbol: "greet" } } },
+      { jsonrpc: "2.0", id: 5, method: "resources/list" },
+      { jsonrpc: "2.0", id: 6, method: "resources/read", params: { uri: "ui://claude-turbo/dashboard" } },
+      { jsonrpc: "2.0", id: 7, method: "tools/call", params: { name: "show_dashboard", arguments: { demo: true } } },
+      { jsonrpc: "2.0", id: 8, method: "tools/call", params: { name: "turbo_update_budget", arguments: { plan: "max20x" } } },
+      { jsonrpc: "2.0", id: 9, method: "tools/call", params: { name: "turbo_update_settings", arguments: { bashCompression: false } } },
+    ]
+      .map((r) => JSON.stringify(r))
+      .join("\n") + "\n";
+
+    const res = spawnSync(process.execPath, [path.join(PLUGIN_ROOT, "mcp", "code-lens.mjs")], {
+      input: requests,
+      encoding: "utf8",
+      env: { ...process.env, CLAUDE_TURBO_STATE_DIR: path.join(tmpRoot, "state-mcp") },
+    });
+
+    assert.equal(res.status, 0, res.stderr);
+    const lines = res.stdout.trim().split(/\r?\n/).map((l) => JSON.parse(l));
+    assert.equal(lines.length, 9);
+    assert.equal(lines[0].result.serverInfo.name, "code-lens");
+    assert.ok(lines[0].result.capabilities.resources, "must declare resources capability for MCP Apps");
+
+    const tools = lines[1].result.tools;
+    assert.equal(tools.length, 9);
+    const showTool = tools.find((t) => t.name === "show_dashboard");
+    assert.equal(showTool._meta.ui.resourceUri, "ui://claude-turbo/dashboard");
+
+    assert.match(lines[2].result.content[0].text, /greet/);
+    assert.match(lines[3].result.content[0].text, /return `hi \$\{name\}`/);
+
+    assert.equal(lines[4].result.resources[0].uri, "ui://claude-turbo/dashboard");
+    const uiRes = lines[5].result.contents[0];
+    assert.equal(uiRes.mimeType, "text/html;profile=mcp-app");
+    assert.match(uiRes.text, /ui\/initialize/);
+    assert.match(uiRes.text, /data-tip-title/);
+
+    assert.equal(lines[6].result.structuredContent.isDemo, true);
+    assert.equal(lines[7].result.structuredContent.budget.plan, "max20x");
+    assert.equal(lines[8].result.structuredContent.config.bashCompression.enabled, false);
+  });
+});
+
+describe("lifecycle hooks & statusLine", () => {
+  test("pre-tool-guard blocks lockfile Read, outlines huge source Read, and wraps safe Bash", () => {
+    const stateDir = path.join(tmpRoot, "state-hooks");
+    const env = { ...process.env, CLAUDE_TURBO_STATE_DIR: stateDir };
+    const hookScript = path.join(PLUGIN_ROOT, "hooks", "pre-tool-guard.mjs");
+
+    // 1. Lockfile blocked
+    const rLock = spawnSync(process.execPath, [hookScript], {
+      input: JSON.stringify({ tool_name: "Read", tool_input: { file_path: "package-lock.json" }, cwd: tmpRoot }),
+      encoding: "utf8",
+      env,
+    });
+    const outLock = JSON.parse(rLock.stdout);
+    assert.equal(outLock.hookSpecificOutput.permissionDecision, "deny");
+
+    // 2. Huge source file auto-capped + outlined
+    const bigFile = path.join(tmpRoot, "big.js");
+    const bigLines = ["export function firstFn() { return 1; }"];
+    for (let i = 0; i < 450; i++) bigLines.push(`// filler line ${i} padding text to cross threshold`);
+    bigLines.push("export function lastFn() { return 999; }");
+    fs.writeFileSync(bigFile, bigLines.join("\n"));
+
+    const rBig = spawnSync(process.execPath, [hookScript], {
+      input: JSON.stringify({ tool_name: "Read", tool_input: { file_path: bigFile }, cwd: tmpRoot }),
+      encoding: "utf8",
+      env,
+    });
+    const outBig = JSON.parse(rBig.stdout);
+    assert.equal(outBig.hookSpecificOutput.permissionDecision, "allow");
+    assert.equal(outBig.hookSpecificOutput.updatedInput.limit, 120);
+    assert.match(outBig.hookSpecificOutput.additionalContext, /lastFn/);
+
+    // 3. Targeted read with offset/limit passes untouched
+    const rTargeted = spawnSync(process.execPath, [hookScript], {
+      input: JSON.stringify({ tool_name: "Read", tool_input: { file_path: bigFile, offset: 440, limit: 20 }, cwd: tmpRoot }),
+      encoding: "utf8",
+      env,
+    });
+    assert.equal(rTargeted.stdout.trim(), "");
+
+    // 4. Safe Bash wrapped, unsafe Bash untouched
+    const rBash = spawnSync(process.execPath, [hookScript], {
+      input: JSON.stringify({ tool_name: "Bash", tool_input: { command: "git status" }, cwd: tmpRoot }),
+      encoding: "utf8",
+      env,
+    });
+    const outBash = JSON.parse(rBash.stdout);
+    assert.match(outBash.hookSpecificOutput.updatedInput.command, /cmd-wrap\.mjs/);
+
+    const rUnsafe = spawnSync(process.execPath, [hookScript], {
+      input: JSON.stringify({ tool_name: "Bash", tool_input: { command: "git status | grep foo" }, cwd: tmpRoot }),
+      encoding: "utf8",
+      env,
+    });
+    assert.equal(rUnsafe.stdout.trim(), "");
+  });
+
+  test("pre-compact outputs plain text (not JSON) and statusline updates live-state", () => {
+    const stateDir = path.join(tmpRoot, "state-live");
+    const env = { ...process.env, CLAUDE_TURBO_STATE_DIR: stateDir };
+
+    const rCompact = spawnSync(process.execPath, [path.join(PLUGIN_ROOT, "hooks", "pre-compact.mjs")], {
+      input: JSON.stringify({ cwd: PLUGIN_ROOT, trigger: "manual" }),
+      encoding: "utf8",
+      env,
+    });
+    assert.equal(rCompact.status, 0);
+    assert.match(rCompact.stdout, /compaction directive/);
+    assert.ok(!rCompact.stdout.trim().startsWith("{"), "PreCompact must print plain text, not hookSpecificOutput JSON");
+
+    const rStatus = spawnSync(process.execPath, [path.join(PLUGIN_ROOT, "hooks", "statusline.mjs")], {
+      input: JSON.stringify({
+        model: { display_name: "Sonnet", id: "claude-sonnet-4-6" },
+        context_window: { used_percentage: 40, context_window_size: 200000 },
+        rate_limits: { five_hour: { used_percentage: 20, resets_at: Math.floor(Date.now() / 1000) + 7200 } },
+        cost: { total_cost_usd: 0.35 },
+      }),
+      encoding: "utf8",
+      env,
+    });
+    assert.equal(rStatus.status, 0);
+    assert.match(rStatus.stdout, /120\.0k left/);
+    assert.match(rStatus.stdout, /80% left/);
+    assert.ok(fs.existsSync(path.join(stateDir, "live-state.json")));
+
+    // Verify cmd-wrap preserves arguments containing spaces and exit codes
+    const rWrap = spawnSync(
+      process.execPath,
+      [path.join(PLUGIN_ROOT, "hooks", "cmd-wrap.mjs"), "--kind", "generic", "--", process.execPath, "-e", "console.log('hello world'); process.exit(3)"],
+      { encoding: "utf8", env }
+    );
+    assert.equal(rWrap.status, 3);
+    assert.match(rWrap.stdout, /hello world/);
+  });
+
+  test("auto-router and post-tool-monitor automatically trigger plan-first, smart-debug, audit-diff, and handoff (asking before /clear)", () => {
+    const stateDir = path.join(tmpRoot, "state-auto");
+    const env = { ...process.env, CLAUDE_TURBO_STATE_DIR: stateDir };
+    const routerScript = path.join(PLUGIN_ROOT, "hooks", "auto-router.mjs");
+    const monitorScript = path.join(PLUGIN_ROOT, "hooks", "post-tool-monitor.mjs");
+
+    // 1. UserPromptSubmit: multi-file implementation prompt -> auto /plan-first
+    const rPlan = spawnSync(process.execPath, [routerScript], {
+      input: JSON.stringify({ prompt: "Please refactor the authentication middleware across multiple files to support OAuth tokens." }),
+      encoding: "utf8",
+      env,
+    });
+    const outPlan = JSON.parse(rPlan.stdout);
+    assert.equal(outPlan.hookSpecificOutput.hookEventName, "UserPromptSubmit");
+    assert.match(outPlan.hookSpecificOutput.additionalContext, /Auto \/plan-first/);
+
+    // 2. UserPromptSubmit: bug prompt -> auto /smart-debug
+    const rDebug = spawnSync(process.execPath, [routerScript], {
+      input: JSON.stringify({ prompt: "Fix this TypeError crash when login fails on empty password" }),
+      encoding: "utf8",
+      env,
+    });
+    const outDebug = JSON.parse(rDebug.stdout);
+    assert.match(outDebug.hookSpecificOutput.additionalContext, /Auto \/smart-debug/);
+
+    // 3. UserPromptSubmit: short simple question -> zero output (0 extra tokens)
+    const rSimple = spawnSync(process.execPath, [routerScript], {
+      input: JSON.stringify({ prompt: "what port does it use?" }),
+      encoding: "utf8",
+      env,
+    });
+    assert.equal(rSimple.stdout.trim(), "");
+
+    // 4. UserPromptSubmit: high context (>=60%) -> auto /handoff + ASK BEFORE /clear
+    fs.mkdirSync(stateDir, { recursive: true });
+    fs.writeFileSync(
+      path.join(stateDir, "live-state.json"),
+      JSON.stringify({ updatedAt: new Date().toISOString(), context_window: { used_percentage: 68, context_window_size: 200000 } })
+    );
+    const rHandoff = spawnSync(process.execPath, [routerScript], {
+      input: JSON.stringify({ prompt: "continue updating the dashboard" }),
+      encoding: "utf8",
+      env,
+    });
+    const outHandoff = JSON.parse(rHandoff.stdout);
+    assert.match(outHandoff.hookSpecificOutput.additionalContext, /Auto \/handoff/);
+    assert.match(outHandoff.hookSpecificOutput.additionalContext, /ASK THE USER FOR PERMISSION before suggesting or running \/clear/i);
+
+    // 5. PostToolUse: 3 unique edited files -> auto /audit-diff
+    for (const file of ["a.ts", "b.ts"]) {
+      const r = spawnSync(process.execPath, [monitorScript], {
+        input: JSON.stringify({ session_id: "s-auto", tool_name: "Edit", tool_input: { file_path: file }, tool_output: "ok" }),
+        encoding: "utf8",
+        env,
+      });
+      assert.equal(r.stdout.trim(), "");
+    }
+    const rAudit = spawnSync(process.execPath, [monitorScript], {
+      input: JSON.stringify({ session_id: "s-auto", tool_name: "Edit", tool_input: { file_path: "c.ts" }, tool_output: "ok" }),
+      encoding: "utf8",
+      env,
+    });
+    const outAudit = JSON.parse(rAudit.stdout);
+    assert.match(outAudit.hookSpecificOutput.additionalContext, /Auto \/audit-diff/);
+
+    // 6. PostToolUse: 2 consecutive Bash failures -> auto /smart-debug
+    spawnSync(process.execPath, [monitorScript], {
+      input: JSON.stringify({ session_id: "s-auto", tool_name: "Bash", tool_output: "Command exited with code 1\nAssertionError: boom" }),
+      encoding: "utf8",
+      env,
+    });
+    const rFail2 = spawnSync(process.execPath, [monitorScript], {
+      input: JSON.stringify({ session_id: "s-auto", tool_name: "Bash", tool_output: "Command exited with code 1\nAssertionError: still failing" }),
+      encoding: "utf8",
+      env,
+    });
+    const outFail2 = JSON.parse(rFail2.stdout);
+    assert.match(outFail2.hookSpecificOutput.additionalContext, /Auto \/smart-debug/);
+  });
+});
+
+describe("usage-scanner & Web Dashboard UI server", () => {
+  test("deduplicates streaming transcript usage and serves all dashboard HTTP endpoints", async () => {
+    const fakeClaude = path.join(tmpRoot, "fake-claude");
+    const projDir = path.join(fakeClaude, "projects", "C--Users-dev-myapp");
+    fs.mkdirSync(projDir, { recursive: true });
+
+    const nowIso = new Date().toISOString();
+    const lines = [
+      // Duplicate requestId (streaming partial then final) — should keep only final (output_tokens: 450)
+      JSON.stringify({
+        sessionId: "sess-1",
+        requestId: "req-1",
+        timestamp: nowIso,
+        message: { model: "claude-sonnet-4-6", usage: { input_tokens: 1200, output_tokens: 50, cache_creation_input_tokens: 2000, cache_read_input_tokens: 18000 } },
+      }),
+      JSON.stringify({
+        sessionId: "sess-1",
+        requestId: "req-1",
+        timestamp: nowIso,
+        message: { model: "claude-sonnet-4-6", usage: { input_tokens: 1200, output_tokens: 450, cache_creation_input_tokens: 2000, cache_read_input_tokens: 18000 } },
+      }),
+      JSON.stringify({
+        sessionId: "sess-1",
+        requestId: "req-2",
+        timestamp: nowIso,
+        message: { model: "claude-haiku-4-5", usage: { input_tokens: 500, output_tokens: 120, cache_creation_input_tokens: 0, cache_read_input_tokens: 4000 } },
+      }),
+    ];
+    fs.writeFileSync(path.join(projDir, "sess-1.jsonl"), lines.join("\n") + "\n");
+
+    const scan = scanClaudeTranscripts({ claudeDir: fakeClaude });
+    assert.equal(scan.records.length, 2, "should deduplicate req-1");
+    assert.equal(scan.records.find((r) => r.key === "req-1").outputTokens, 450);
+
+    const prevStateEnv = process.env.CLAUDE_TURBO_STATE_DIR;
+    process.env.CLAUDE_TURBO_STATE_DIR = path.join(tmpRoot, "ui-state");
+
+    const { server, url } = await startDashboardServer({ port: 0, claudeDir: fakeClaude });
+    try {
+      const htmlRes = await fetch(`${url}/`);
+      assert.equal(htmlRes.status, 200);
+      const html = await htmlRes.text();
+      assert.match(html, /What You Have Left Right Now/);
+
+      const snapRes = await fetch(`${url}/api/snapshot`);
+      const snap = await snapRes.json();
+      assert.equal(snap.hasRealData, true);
+      assert.equal(snap.windows.today.turns, 2);
+      assert.equal(snap.windows.today.outputTokens, 570);
+      assert.ok(snap.quotas.fiveHour.remainingPercent <= 100);
+
+      const demoRes = await fetch(`${url}/api/demo`);
+      const demo = await demoRes.json();
+      assert.equal(demo.isDemo, true);
+
+      const budgetRes = await fetch(`${url}/api/budget`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ plan: "max5x" }),
+      });
+      const updated = await budgetRes.json();
+      assert.equal(updated.budget.plan, "max5x");
+      assert.equal(updated.budget.monthlyUsdBudget, 100);
+
+      const setRes = await fetch(`${url}/api/settings`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ readGuard: false }),
+      });
+      const updatedCfg = await setRes.json();
+      assert.equal(updatedCfg.config.readGuard.enabled, false);
+    } finally {
+      server.close();
+      if (prevStateEnv === undefined) delete process.env.CLAUDE_TURBO_STATE_DIR;
+      else process.env.CLAUDE_TURBO_STATE_DIR = prevStateEnv;
+    }
+  });
+});
+
+describe("CLI installer idempotency & clean uninstall", () => {
+  test("installs globally into isolated temp dir, preserves user config, and uninstalls cleanly", () => {
+    const fakeHome = path.join(tmpRoot, "fake-home");
+    const fakeClaudeDir = path.join(fakeHome, ".claude");
+    const fakeDesktopCfg = path.join(fakeHome, "AppData", "Roaming", "Claude", "claude_desktop_config.json");
+    fs.mkdirSync(fakeClaudeDir, { recursive: true });
+    fs.mkdirSync(path.dirname(fakeDesktopCfg), { recursive: true });
+    fs.writeFileSync(path.join(fakeClaudeDir, "CLAUDE.md"), "# My Existing Rules\nKeep code clean.\n");
+    fs.writeFileSync(path.join(fakeClaudeDir, "settings.json"), JSON.stringify({ customKey: true }, null, 2));
+    fs.writeFileSync(fakeDesktopCfg, JSON.stringify({ mcpServers: { existing: { command: "echo" } } }, null, 2));
+
+    const cli = path.join(PLUGIN_ROOT, "cli", "turbo.mjs");
+    const r1 = spawnSync(process.execPath, [cli, "install", "--global", "--claude-dir", fakeClaudeDir, "--home-dir", fakeHome, "--desktop-config", fakeDesktopCfg], { encoding: "utf8" });
+    assert.equal(r1.status, 0, r1.stderr);
+
+    // Re-run install to confirm idempotency (no duplicate hooks or CLAUDE.md blocks)
+    const r2 = spawnSync(process.execPath, [cli, "install", "--global", "--claude-dir", fakeClaudeDir, "--home-dir", fakeHome, "--desktop-config", fakeDesktopCfg], { encoding: "utf8" });
+    assert.equal(r2.status, 0, r2.stderr);
+
+    const settings = JSON.parse(fs.readFileSync(path.join(fakeClaudeDir, "settings.json"), "utf8"));
+    assert.equal(settings.customKey, true);
+    assert.equal(settings.hooks.PreToolUse.length, 1);
+    assert.match(settings.statusLine.command, /statusline\.mjs/);
+
+    const claudeMd = fs.readFileSync(path.join(fakeClaudeDir, "CLAUDE.md"), "utf8");
+    assert.match(claudeMd, /My Existing Rules/);
+    assert.equal((claudeMd.match(/claude-turbo:start/g) || []).length, 1);
+
+    const mcp = JSON.parse(fs.readFileSync(path.join(fakeHome, ".claude.json"), "utf8"));
+    assert.ok(mcp.mcpServers["code-lens"]);
+
+    const desk = JSON.parse(fs.readFileSync(fakeDesktopCfg, "utf8"));
+    assert.ok(desk.mcpServers.existing, "must preserve pre-existing Claude Desktop MCP servers");
+    assert.ok(desk.mcpServers["code-lens"]);
+
+    // Uninstall cleanly
+    const r3 = spawnSync(process.execPath, [cli, "uninstall", "--global", "--claude-dir", fakeClaudeDir, "--home-dir", fakeHome, "--desktop-config", fakeDesktopCfg], { encoding: "utf8" });
+    assert.equal(r3.status, 0, r3.stderr);
+
+    const afterMd = fs.readFileSync(path.join(fakeClaudeDir, "CLAUDE.md"), "utf8");
+    assert.match(afterMd, /My Existing Rules/);
+    assert.doesNotMatch(afterMd, /claude-turbo:start/);
+
+    const afterSettings = JSON.parse(fs.readFileSync(path.join(fakeClaudeDir, "settings.json"), "utf8"));
+    assert.equal(afterSettings.customKey, true);
+    assert.equal(afterSettings.hooks, undefined);
+    assert.equal(afterSettings.statusLine, undefined);
+
+    const afterDesk = JSON.parse(fs.readFileSync(fakeDesktopCfg, "utf8"));
+    assert.ok(afterDesk.mcpServers.existing);
+    assert.equal(afterDesk.mcpServers["code-lens"], undefined);
+  });
+});

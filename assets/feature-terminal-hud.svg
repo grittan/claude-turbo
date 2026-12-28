@@ -1,0 +1,67 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="960" height="520" viewBox="0 0 960 520" role="img" aria-label="Claude Turbo Terminal HUD, Doctor, and Benchmark Output">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#0d1320"/>
+      <stop offset="100%" stop-color="#090d16"/>
+    </linearGradient>
+    <linearGradient id="bar" x1="0" y1="0" x2="1" y2="0">
+      <stop offset="0%" stop-color="#141e33"/>
+      <stop offset="100%" stop-color="#101829"/>
+    </linearGradient>
+  </defs>
+
+  <rect width="960" height="520" rx="14" fill="url(#bg)" stroke="#233048" stroke-width="1.5"/>
+  <rect width="960" height="38" rx="14" fill="url(#bar)"/>
+  <rect y="24" width="960" height="14" fill="url(#bar)"/>
+  <line x1="0" y1="38" x2="960" y2="38" stroke="#233048" stroke-width="1"/>
+
+  <circle cx="22" cy="19" r="6" fill="#ef4444"/>
+  <circle cx="42" cy="19" r="6" fill="#f59e0b"/>
+  <circle cx="62" cy="19" r="6" fill="#10b981"/>
+  <text x="480" y="23" text-anchor="middle" fill="#8ea0bc" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="12.5" font-weight="600">Claude Code — Live Terminal HUD &amp; Benchmark</text>
+
+  <g font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="13.5">
+    <!-- Section 1: Benchmark -->
+    <text x="26" y="70" fill="#67e8f9">$ node cli/turbo.mjs benchmark</text>
+    <text x="26" y="96" fill="#e6edf7" font-weight="700">⚡ claude-turbo Token-Reduction Benchmark on ~/projects/my-app</text>
+
+    <text x="26" y="128" fill="#cbd5e1">1. Codebase Navigation (15 source files):</text>
+    <text x="44" y="150" fill="#8ea0bc">Naive full reads            : ~35.6k tokens</text>
+    <text x="44" y="172" fill="#e6edf7">code-lens (map+outline+sym) : ~984 tokens   →   <tspan fill="#34d399" font-weight="700">97% saved!</tspan></text>
+
+    <text x="26" y="204" fill="#cbd5e1">2. Passing Test Suite Output (180 tests + ANSI):</text>
+    <text x="44" y="226" fill="#8ea0bc">Raw stdout                  : ~2.9k tokens</text>
+    <text x="44" y="248" fill="#e6edf7">claude-turbo compressed     : ~30 tokens    →   <tspan fill="#34d399" font-weight="700">99% saved!</tspan></text>
+
+    <text x="26" y="280" fill="#cbd5e1">3. Git Diff with Lockfile Noise:</text>
+    <text x="44" y="302" fill="#8ea0bc">Raw git diff                : ~4.9k tokens</text>
+    <text x="44" y="324" fill="#e6edf7">claude-turbo compressed     : ~71 tokens    →   <tspan fill="#34d399" font-weight="700">99% saved!</tspan></text>
+
+    <!-- Section 2: Doctor -->
+    <text x="26" y="364" fill="#67e8f9">$ node cli/turbo.mjs doctor</text>
+    <text x="44" y="388" fill="#34d399">✓ <tspan fill="#cbd5e1">MCP server code-lens handshake — 9 tools exposed</tspan></text>
+    <text x="44" y="410" fill="#34d399">✓ <tspan fill="#cbd5e1">Claude Desktop MCP App UI resource — ui://claude-turbo/dashboard ready</tspan></text>
+    <text x="44" y="432" fill="#34d399">✓ <tspan fill="#cbd5e1">Live statusLine HUD script — rendered cleanly  |  All checks passed!</tspan></text>
+  </g>
+
+  <!-- Live In-Terminal Status Line HUD -->
+  <rect x="20" y="456" width="920" height="44" rx="9" fill="#111a2e" stroke="#2d3f63" stroke-width="1.2"/>
+  <text x="36" y="483" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="13.5">
+    <tspan fill="#22d3ee" font-weight="700">⚡ Sonnet</tspan>
+    <tspan fill="#475569"> │ </tspan>
+    <tspan fill="#cbd5e1">Ctx </tspan>
+    <tspan fill="#34d399">███░░░░░ 38%</tspan>
+    <tspan fill="#e6edf7" font-weight="700"> (123.6k left)</tspan>
+    <tspan fill="#475569"> │ </tspan>
+    <tspan fill="#cbd5e1">5h </tspan>
+    <tspan fill="#34d399">69% left</tspan>
+    <tspan fill="#8ea0bc"> ↻2h23m</tspan>
+    <tspan fill="#475569"> │ </tspan>
+    <tspan fill="#cbd5e1">7d </tspan>
+    <tspan fill="#34d399">78% left</tspan>
+    <tspan fill="#475569"> │ </tspan>
+    <tspan fill="#c084fc" font-weight="700">Saved 148.6k</tspan>
+    <tspan fill="#475569"> │ </tspan>
+    <tspan fill="#e6edf7">$0.42</tspan>
+  </text>
+</svg>

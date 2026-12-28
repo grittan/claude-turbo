@@ -1,0 +1,133 @@
+#!/usr/bin/env node
+// Local zero-dependency HTTP server for the claude-turbo Token Usage & Quota Dashboard UI.
+// Binds strictly to 127.0.0.1 for local-only privacy.
+
+import fs from "node:fs";
+import http from "node:http";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
+import {
+  buildDemoSnapshot,
+  resetMetricsAction,
+  updateBudgetAction,
+  updateSettingsAction,
+} from "../lib/dashboard-actions.mjs";
+import { buildDashboardSnapshot } from "../lib/usage-scanner.mjs";
+
+const __dirname = path.dirname(fileURLToPath(import.meta.url));
+const INDEX_HTML_PATH = path.join(__dirname, "index.html");
+
+function readJsonBody(req) {
+  return new Promise((resolve, reject) => {
+    const chunks = [];
+    let size = 0;
+    req.on("data", (chunk) => {
+      size += chunk.length;
+      if (size > 256_000) {
+        reject(new Error("Payload too large"));
+        req.destroy();
+        return;
+      }
+      chunks.push(chunk);
+    });
+    req.on("end", () => {
+      try {
+        const raw = Buffer.concat(chunks).toString("utf8").trim();
+        resolve(raw ? JSON.parse(raw) : {});
+      } catch (err) {
+        reject(err);
+      }
+    });
+    req.on("error", reject);
+  });
+}
+
+function sendJson(res, statusCode, obj) {
+  const body = JSON.stringify(obj);
+  res.writeHead(statusCode, {
+    "Content-Type": "application/json; charset=utf-8",
+    "Cache-Control": "no-store",
+  });
+  res.end(body);
+}
+
+export function startDashboardServer(options = {}) {
+  const host = options.host || "127.0.0.1";
+  const port = options.port ?? 4319;
+  const claudeDir = options.claudeDir;
+
+  const server = http.createServer(async (req, res) => {
+    const url = new URL(req.url || "/", `http://${host}`);
+
+    try {
+      if (req.method === "GET" && (url.pathname === "/" || url.pathname === "/index.html")) {
+        const html = fs.readFileSync(INDEX_HTML_PATH, "utf8");
+        res.writeHead(200, { "Content-Type": "text/html; charset=utf-8", "Cache-Control": "no-store" });
+        res.end(html);
+        return;
+      }
+
+      if (req.method === "GET" && url.pathname === "/api/health") {
+        const addr = server.address();
+        sendJson(res, 200, { ok: true, service: "claude-turbo-ui", port: typeof addr === "object" ? addr?.port : port });
+        return;
+      }
+
+      if (req.method === "GET" && url.pathname === "/api/snapshot") {
+        sendJson(res, 200, buildDashboardSnapshot({ claudeDir }));
+        return;
+      }
+
+      if (req.method === "GET" && url.pathname === "/api/demo") {
+        sendJson(res, 200, buildDemoSnapshot());
+        return;
+      }
+
+      if (req.method === "POST" && url.pathname === "/api/budget") {
+        const body = await readJsonBody(req);
+        sendJson(res, 200, updateBudgetAction(body, { claudeDir }));
+        return;
+      }
+
+      if (req.method === "POST" && url.pathname === "/api/settings") {
+        const body = await readJsonBody(req);
+        sendJson(res, 200, updateSettingsAction(body, { claudeDir }));
+        return;
+      }
+
+      if (req.method === "POST" && url.pathname === "/api/metrics/reset") {
+        sendJson(res, 200, resetMetricsAction({ claudeDir }));
+        return;
+      }
+
+      sendJson(res, 404, { error: "Not found" });
+    } catch (err) {
+      sendJson(res, 500, { error: err.message });
+    }
+  });
+
+  return new Promise((resolve, reject) => {
+    server.on("error", reject);
+    server.listen(port, host, () => {
+      const addr = server.address();
+      const actualPort = typeof addr === "object" && addr ? addr.port : port;
+      resolve({ server, host, port: actualPort, url: `http://${host}:${actualPort}` });
+    });
+  });
+}
+
+// Run directly via `node ui/server.mjs [--port 4319]`
+const isMain = process.argv[1] && path.resolve(process.argv[1]) === path.resolve(fileURLToPath(import.meta.url));
+if (isMain) {
+  const portArgIdx = process.argv.indexOf("--port");
+  const port = portArgIdx >= 0 ? Number(process.argv[portArgIdx + 1]) : Number(process.env.PORT || 4319);
+  startDashboardServer({ port })
+    .then(({ url }) => {
+      console.log(`⚡ claude-turbo Dashboard running at ${url}`);
+      console.log(`   Press Ctrl+C to stop.`);
+    })
+    .catch((err) => {
+      console.error(`Failed to start dashboard: ${err.message}`);
+      process.exit(1);
+    });
+}
