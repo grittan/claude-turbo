@@ -114,7 +114,7 @@ export function startDashboardServer(options = {}) {
         sendJson(res, 200, {
           ok: true,
           service: "claude-turbo-ui",
-          version: "1.4.0",
+          version: "1.4.1",
           port: typeof addr === "object" ? addr?.port : port,
         });
         return;

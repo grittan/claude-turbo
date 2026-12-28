@@ -11,7 +11,7 @@ Pure Node.js (`>=18`) — works natively on **Windows, macOS, and Linux** with n
 ## ✨ Everything `claude-turbo` Does (v1.4)
 
 ### 1. User-Friendly Live Cockpit, 1-Click Modes & Claude Desktop Integration
-- **Single-Row Cockpit, Plain-English Summary & `~N Turns Left`**: Instantly tells you how many messages/turns remain in your active context and 5-hour quota, how many extra turns `claude-turbo` unlocked, and your status in one readable sentence — paired with **✨ Local Prompt Optimizer (`P`)**, **Quick Guide (`?`)**, and **1-Click Health Check (`Health`)**.
+- **Single-Row Cockpit, Live Claude Desktop Quota Sync & `~N Turns Left`**: Automatically syncs your real **5-hour & 7-day remaining quotas** directly from Claude Desktop (`plan-usage-history.json`) or Claude Code's `statusLine`, detects **1M extended-context models**, shows **30-Day Subscription Value** (`$X API-equiv · N× plan`) for Pro/Max vs USD caps for API, aligns daily charts to your **local timezone**, and includes **✨ Local Prompt Optimizer (`P`)**, **Quick Guide (`?`)**, and **1-Click Health Check (`Health`)**.
 - **1-Click Operating Modes (`🛡 Balanced` | `⚡ Max Savings` | `🪶 Gentle`)**: Tune all thresholds and guardrails together in one click from the UI, CLI (`node cli/turbo.mjs mode <name>`), or Claude Desktop's **`+`** menu.
 - **1-Click Launch Inside Claude Desktop's `+` Menu**: Exposes **6 native MCP Prompts** (`⚡ Open Claude Turbo Dashboard`, `⚡ Find & Read Symbol (1-Turn)`, `📊 Quick Token Stats & Quota Left`, `🤖 Run Smart Workflow`, `🔍 Trace Refactor Impact Map`, `🎛️ Switch Mode`) right inside Claude Desktop's `+` button.
 - **Embedded Interactive MCP App (`ui://claude-turbo/dashboard`)**: Renders directly inside Claude Desktop with **Mini HUD** (mode + turns left), **Picture-in-Picture (`PiP`)**, **Fullscreen**, **Clickable Session Row Inspector**, **Models / Projects / Savings ROI tabs**, and **Obsidian Dark / Daylight Light themes** auto-synced with Claude Desktop.
@@ -103,7 +103,7 @@ Run `node cli/turbo.mjs benchmark` on any repo to measure your own savings:
 ## 🚀 Quick Start
 
 ### Option 1 — One-Click Installer (Recommended)
-Download **`claude-turbo-v1.4.0.zip`** from the [Releases page](https://github.com/grittan/claude-turbo/releases), extract it anywhere you'd like to keep it, and run:
+Download **`claude-turbo-v1.4.1.zip`** from the [Releases page](https://github.com/grittan/claude-turbo/releases), extract it anywhere you'd like to keep it, and run:
 
 - **Windows**: Double-click **`install.bat`** *(checks Node.js 18+, installs globally for Claude Code + Claude Desktop, runs health check, optionally adds Desktop shortcuts, and launches the live dashboard)*.
 - **macOS / Linux**:
@@ -124,20 +124,37 @@ node cli/turbo.mjs install --global             # Install for Claude Code + Clau
 node cli/turbo.mjs ui --open                    # Open live web dashboard (http://127.0.0.1:4319)
 ```
 
-### Opening Inside the Claude Desktop App
-1. Restart **Claude Desktop** once after installing.
-2. Click the **`+`** button next to the chat input → **`Add from code-lens`** → **`⚡ Open Claude Turbo Dashboard`** (or just ask Claude *"Show my token dashboard"* / type `/turbo-stats`).
-3. Inside the embedded dashboard, click **Mini HUD** or **Pin PiP** to keep a compact live quota bar floating while you work, or **Fullscreen** to view all charts and controls.
+### 🖥️ How to Open & Use Inside the Claude App (Step-by-Step)
+
+Because **Claude Desktop** is a signed Electron app, no external tool can add permanent buttons to its outer window frame — instead, `claude-turbo` integrates natively through Claude's official **MCP App** and **`+` / `/` menus** (the installer automatically updates both modern Windows MSIX `%LOCALAPPDATA%\Claude-Data\claude_*\claude_desktop_config.json` and classic `%APPDATA%\Claude\claude_desktop_config.json`, plus macOS/Linux paths):
+
+1. **Quit & Reopen Claude Desktop Completely Once**
+   - On Windows, right-click the **Claude** icon in the system tray (bottom-right) → **Quit** (on macOS, `Cmd+Q`), then reopen Claude Desktop so it loads the `code-lens` MCP server.
+2. **In Claude Desktop's Chat Tab (Clickable `+` Menu + Embedded Dashboard)**
+   - Click the **`+`** button next to the message box → **`Add from code-lens`**.
+   - Pick any of the 6 built-in shortcuts:
+     - **`⚡ Open Claude Turbo Dashboard`** — embeds the full live interactive cockpit right inside your chat.
+     - **`📊 Quick Token Stats & Quota Left`** — instant live remaining-quota summary.
+     - **`🎛️ Switch Mode`** — switch between Balanced / Max Savings / Gentle in 1 click.
+     - **`⚡ Find & Read Symbol (1-Turn)`** — locate & read a function/class in one call.
+     - **`🤖 Run Smart Workflow`** / **`🔍 Trace Refactor Impact Map`**.
+   - Inside the embedded dashboard, click **`Pin PiP`** to float a compact live quota strip over your chat while you work, **`Mini`** for a single-row HUD, or **`Fullscreen`** to expand all charts and controls.
+3. **In Claude Desktop's Code Tab or Claude Code CLI (`/` Commands)**
+   - Type **`/`** in the prompt box to access `/turbo-stats`, `/plan-first`, `/smart-debug`, `/audit-diff`, `/handoff`, and `/mcp__code-lens__claude-turbo-dashboard`.
+4. **Optional: Always-Visible Floating Mini-HUD Bar Alongside Claude**
+   - Open **`http://127.0.0.1:4319/?mini=1`** (or press **`M`** inside the browser dashboard) to keep a sleek single-row live bar (`Mode`, `Ctx`, `5h`, `7d`, `Saved`) right next to Claude Desktop.
+   - Tip: If your plan preset in the top bar doesn't match your real tier (`Pro`, `Max 5x`, `Max 20x`, or `API`), select it from the dropdown — or click the auto-detected **`Match Claude Max ...?`** button in the top summary strip.
 
 ### Useful Commands
 ```bash
 node cli/turbo.mjs ui --open          # Open live SSE web dashboard (http://127.0.0.1:4319)
 node cli/turbo.mjs stats              # Print usage, burn forecast, remaining quota & tokens saved
 node cli/turbo.mjs mode max-savings   # Switch mode preset (balanced | max-savings | gentle)
+node cli/turbo.mjs optimize "<prompt>" # Trim a draft prompt locally & pre-scan for secrets
 node cli/turbo.mjs init-project       # Generate a lean, cache-friendly CLAUDE.md for a repo
 node cli/turbo.mjs doctor             # Verify manifests, MCP App handshake, prompts & statusLine
 node cli/turbo.mjs clean              # Prune stale >7d sessions, compact logs & reset outline cache
-node cli/turbo.mjs benchmark [dir]    # Benchmark token reduction on any codebase
+node cli/turbo.mjs benchmark [dir]    # Benchmark 6 token-reduction scenarios on any codebase
 node cli/turbo.mjs uninstall --global # Cleanly remove only claude-turbo entries
 npm test                              # Run automated end-to-end test suite
 ```

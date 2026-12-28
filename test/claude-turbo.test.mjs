@@ -696,7 +696,7 @@ describe("usage-scanner & Web Dashboard UI server", () => {
       const snapRes = await fetch(`${url}/api/snapshot`);
       const snap = await snapRes.json();
       assert.equal(snap.hasRealData, true);
-      assert.equal(snap.version, "1.4.0");
+      assert.equal(snap.version, "1.4.1");
       assert.equal(snap.mode, "balanced");
       assert.ok(snap.plainSummary && typeof snap.plainSummary.text === "string");
       assert.ok(typeof snap.activeContext.estTurnsLeft === "number");
@@ -743,7 +743,7 @@ describe("usage-scanner & Web Dashboard UI server", () => {
       // Verify /api/doctor endpoint
       const docRes = await fetch(`${url}/api/doctor`);
       const doc = await docRes.json();
-      assert.equal(doc.version, "1.4.0");
+      assert.equal(doc.version, "1.4.1");
       assert.ok(Array.isArray(doc.checks) && doc.checks.length >= 6);
 
       // Verify SSE /api/stream emits an initial snapshot event
