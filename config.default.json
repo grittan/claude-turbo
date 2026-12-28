@@ -6,6 +6,15 @@
     "outlineThresholdBytes": 28000,
     "previewLineLimit": 120
   },
+  "duplicateReadGuard": {
+    "enabled": true,
+    "minLines": 80,
+    "previewLineLimit": 40
+  },
+  "grepGuard": {
+    "enabled": true,
+    "defaultHeadLimit": 50
+  },
   "bashCompression": {
     "enabled": true,
     "permissionDecision": "allow",

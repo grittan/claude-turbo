@@ -96,7 +96,7 @@ function buildResolvedHooks() {
     ],
     PreToolUse: [
       {
-        matcher: "Read|Bash",
+        matcher: "Read|Bash|Grep",
         hooks: [{ type: "command", command: `node "${root}/hooks/pre-tool-guard.mjs"`, timeout: 10 }],
       },
     ],
@@ -394,6 +394,9 @@ function cmdStats(flags) {
   console.log("⚡ claude-turbo — Usage & Remaining Quota Summary\n");
   console.log(`Active Context : ${bar(ctx.usedPercent)} ${ctx.usedPercent}% used | ${fmtTok(ctx.remainingTokens)} left (${ctx.model})`);
   console.log(`5-Hour Quota   : ${bar(q5.usedPercent)} ${q5.usedPercent}% used | ${q5.remainingPercent}% left (~${fmtTok(q5.remainingTokensEst)})`);
+  if (snap.burnRate?.message) {
+    console.log(`Burn Forecast  : ${snap.burnRate.message} (~${fmtTok(snap.burnRate.tokensPerHour)}/hr)`);
+  }
   console.log(`7-Day Quota    : ${bar(q7.usedPercent)} ${q7.usedPercent}% used | ${q7.remainingPercent}% left (~${fmtTok(q7.remainingTokensEst)})`);
   console.log(`Monthly Budget : ${bar(mb.usedPercent)} $${mb.usedUsd.toFixed(2)} / $${mb.limitUsd.toFixed(2)} | $${mb.remainingUsd.toFixed(2)} left\n`);
 
@@ -457,7 +460,8 @@ function cmdDoctor() {
       const r2 = JSON.parse(lines[1]);
       const r3 = JSON.parse(lines[2]);
       toolCount = r2?.result?.tools?.length || 0;
-      mcpOk = r1?.result?.serverInfo?.name === "code-lens" && toolCount >= 5;
+      const hasImpact = (r2?.result?.tools || []).some((t) => t.name === "impact_map");
+      mcpOk = r1?.result?.serverInfo?.name === "code-lens" && toolCount >= 10 && hasImpact;
       const uiContent = r3?.result?.contents?.[0];
       mcpAppOk = uiContent?.mimeType === "text/html;profile=mcp-app" && String(uiContent?.text || "").includes("ui/initialize");
     } catch {
@@ -465,7 +469,7 @@ function cmdDoctor() {
       mcpAppOk = false;
     }
   }
-  check("MCP server code-lens handshake", mcpOk, `${toolCount} tools exposed`);
+  check("MCP server code-lens handshake", mcpOk, `${toolCount} tools exposed (incl. impact_map)`);
   check("Claude Desktop MCP App UI resource", mcpAppOk, "ui://claude-turbo/dashboard ready");
 
   // Live statusLine probe

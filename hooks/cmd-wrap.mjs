@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// Executes a single whitelisted command, compresses noisy output cleanly,
+// Executes a single whitelisted command (with optional --cwd), compresses noisy output cleanly,
 // preserves exact exit code, and saves the full raw log to temp if truncated.
 
 import { spawnSync } from "node:child_process";
@@ -19,10 +19,14 @@ function quoteForShell(arg) {
 
 function parseArgs(argv) {
   let kind = "generic";
+  let cwdDir = null;
   let sepIdx = -1;
   for (let i = 0; i < argv.length; i++) {
     if (argv[i] === "--kind" && argv[i + 1]) {
       kind = argv[i + 1];
+      i++;
+    } else if (argv[i] === "--cwd" && argv[i + 1]) {
+      cwdDir = argv[i + 1];
       i++;
     } else if (argv[i] === "--") {
       sepIdx = i;
@@ -32,6 +36,7 @@ function parseArgs(argv) {
   const cmdParts = sepIdx >= 0 ? argv.slice(sepIdx + 1) : argv;
   return {
     kind,
+    cwdDir,
     cmdParts,
     displayCommand: cmdParts.join(" ").trim(),
     shellCommand: cmdParts.map(quoteForShell).join(" ").trim(),
@@ -39,7 +44,7 @@ function parseArgs(argv) {
 }
 
 function main() {
-  const { kind, cmdParts, displayCommand, shellCommand } = parseArgs(process.argv.slice(2));
+  const { kind, cwdDir, cmdParts, displayCommand, shellCommand } = parseArgs(process.argv.slice(2));
   if (!shellCommand) {
     process.stderr.write("[claude-turbo] cmd-wrap: no command specified\n");
     process.exit(1);
@@ -49,10 +54,11 @@ function main() {
   const maxChars = cfg.bashCompression?.maxOutputChars ?? 8000;
   const maxLines = cfg.bashCompression?.maxOutputLines ?? 150;
   const saveFullLog = cfg.bashCompression?.saveFullLogOnTruncate ?? true;
+  const execCwd = cwdDir ? path.resolve(process.cwd(), cwdDir) : process.cwd();
 
-  // Try direct exec without shell first (preserves args verbatim); fall back to shell for .cmd shims / builtins.
   let result = spawnSync(cmdParts[0], cmdParts.slice(1), {
     shell: false,
+    cwd: execCwd,
     encoding: "utf8",
     maxBuffer: 25 * 1024 * 1024,
     env: process.env,
@@ -61,6 +67,7 @@ function main() {
   if (result.error && (result.error.code === "ENOENT" || result.error.code === "EINVAL")) {
     result = spawnSync(shellCommand, {
       shell: true,
+      cwd: execCwd,
       encoding: "utf8",
       maxBuffer: 25 * 1024 * 1024,
       env: process.env,

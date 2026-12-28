@@ -3,12 +3,13 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>claude-turbo — Token Usage &amp; Quota Cockpit</title>
+  <title>claude-turbo v1.1 — Token Usage &amp; Quota Cockpit</title>
   <style>
     :root {
       --bg: #0b0f17;
       --surface: #121826;
       --surface-2: #172033;
+      --surface-3: #1b2740;
       --border: #233048;
       --text: #e6edf7;
       --muted: #8ea0bc;
@@ -31,211 +32,188 @@
       font-family: var(--sans);
       min-height: 100vh;
       line-height: 1.45;
-      padding: 20px 24px 48px;
+      padding: 18px 24px 48px;
     }
 
-    .container { max-width: 1320px; margin: 0 auto; }
+    .container { max-width: 1340px; margin: 0 auto; }
 
-    /* Top Header */
+    /* Header */
     header {
       display: flex;
       flex-wrap: wrap;
       align-items: center;
       justify-content: space-between;
-      gap: 14px;
-      padding-bottom: 18px;
-      margin-bottom: 18px;
+      gap: 12px;
+      padding-bottom: 16px;
+      margin-bottom: 14px;
       border-bottom: 1px solid var(--border);
     }
 
-    .brand {
-      display: flex;
-      align-items: center;
-      gap: 12px;
-    }
-
+    .brand { display: flex; align-items: center; gap: 12px; }
     .logo {
-      width: 38px;
-      height: 38px;
-      border-radius: 10px;
+      width: 38px; height: 38px; border-radius: 10px;
       background: linear-gradient(135deg, #06b6d4, #8b5cf6);
-      display: grid;
-      place-items: center;
-      font-size: 20px;
+      display: grid; place-items: center; font-size: 20px;
       box-shadow: 0 0 24px rgba(139, 92, 246, 0.35);
     }
-
+    .brand-row { display: flex; align-items: center; gap: 8px; }
     .brand h1 { font-size: 19px; font-weight: 700; letter-spacing: -0.02em; }
+    .ver-pill {
+      font-size: 10.5px; font-family: var(--mono); font-weight: 700;
+      padding: 2px 7px; border-radius: 999px;
+      background: rgba(6, 182, 212, 0.14); border: 1px solid rgba(6, 182, 212, 0.35); color: #67e8f9;
+    }
     .brand p { font-size: 12.5px; color: var(--muted); }
 
-    .controls {
-      display: flex;
-      flex-wrap: wrap;
-      align-items: center;
-      gap: 8px;
-    }
+    .controls { display: flex; flex-wrap: wrap; align-items: center; gap: 7px; }
 
     .pill {
-      display: inline-flex;
-      align-items: center;
-      gap: 6px;
-      font-size: 12px;
-      padding: 5px 10px;
-      border-radius: 999px;
-      background: var(--surface);
-      border: 1px solid var(--border);
-      color: var(--muted);
+      display: inline-flex; align-items: center; gap: 6px;
+      font-size: 12px; padding: 5px 10px; border-radius: 999px;
+      background: var(--surface); border: 1px solid var(--border); color: var(--muted);
     }
 
     .dot {
-      width: 8px;
-      height: 8px;
-      border-radius: 50%;
-      background: var(--green);
-      box-shadow: 0 0 10px var(--green);
+      width: 8px; height: 8px; border-radius: 50%;
+      background: var(--green); box-shadow: 0 0 10px var(--green);
       animation: pulse 2s infinite;
     }
     .dot.demo { background: var(--violet); box-shadow: 0 0 10px var(--violet); }
     .dot.paused { background: var(--dim); box-shadow: none; animation: none; }
 
-    @keyframes pulse {
-      0%, 100% { opacity: 1; }
-      50% { opacity: 0.4; }
-    }
+    @keyframes pulse { 0%, 100% { opacity: 1; } 50% { opacity: 0.4; } }
 
-    select, button {
+    select, button, input[type="text"], input[type="number"] {
       background: var(--surface);
       color: var(--text);
       border: 1px solid var(--border);
       border-radius: 9px;
-      padding: 7px 12px;
+      padding: 7px 11px;
       font-size: 12.5px;
       font-family: inherit;
-      cursor: pointer;
-      transition: border-color 0.15s, background 0.15s, transform 0.08s;
+      transition: border-color 0.15s, background 0.15s;
     }
-
-    select:hover, button:hover {
-      border-color: #3d5278;
-      background: var(--surface-2);
-    }
-
+    select, button { cursor: pointer; }
+    select:hover, button:hover { border-color: #3d5278; background: var(--surface-2); }
     button.active {
       border-color: var(--violet);
       background: rgba(139, 92, 246, 0.18);
       color: #d8c8ff;
     }
-
     button.primary {
       background: linear-gradient(135deg, #2563eb, #7c3aed);
-      border-color: transparent;
-      font-weight: 600;
+      border-color: transparent; font-weight: 600;
     }
     button.primary:hover { filter: brightness(1.1); }
 
-    /* Empty-state Banner */
-    .banner {
-      display: none;
+    /* Sub-toolbar: View Switcher + Command Chips */
+    .subbar {
+      display: flex;
+      flex-wrap: wrap;
       align-items: center;
       justify-content: space-between;
-      flex-wrap: wrap;
-      gap: 12px;
-      padding: 13px 16px;
-      border-radius: var(--radius);
-      background: rgba(139, 92, 246, 0.1);
-      border: 1px solid rgba(139, 92, 246, 0.35);
-      margin-bottom: 18px;
-      font-size: 13px;
+      gap: 10px;
+      margin-bottom: 14px;
     }
-    .banner.show { display: flex; }
-    .banner code {
-      font-family: var(--mono);
-      background: rgba(0, 0, 0, 0.35);
-      padding: 2px 6px;
-      border-radius: 5px;
+
+    .cmd-strip {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 6px;
+      padding: 8px 12px;
+      border-radius: var(--radius);
+      background: rgba(18, 24, 38, 0.85);
+      border: 1px solid var(--border);
+      flex: 1;
+    }
+    .cmd-strip-label {
+      font-size: 11px; font-weight: 700; text-transform: uppercase;
+      letter-spacing: 0.06em; color: var(--muted); margin-right: 4px;
+    }
+    .cmd-chip {
+      font-family: var(--mono); font-size: 11.5px; padding: 4px 9px;
+      border-radius: 7px; background: var(--surface-2);
+      border: 1px solid #2a3a57; color: #c7d9f7;
+    }
+    .cmd-chip:hover { border-color: var(--cyan); color: #fff; background: rgba(6, 182, 212, 0.14); }
+    .cmd-chip.copied { border-color: var(--green); color: #34d399; background: rgba(16, 185, 129, 0.14); }
+
+    /* Insights Strip */
+    .insights-row {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(250px, 1fr));
+      gap: 10px;
+      margin-bottom: 16px;
+    }
+    .insight-chip {
+      display: flex; align-items: center; gap: 10px;
+      padding: 9px 13px; border-radius: 11px;
+      background: rgba(18, 24, 38, 0.9);
+      border: 1px solid var(--border);
       font-size: 12px;
     }
+    .insight-chip.good { border-color: rgba(16, 185, 129, 0.3); background: rgba(16, 185, 129, 0.06); }
+    .insight-chip.warn { border-color: rgba(245, 158, 11, 0.35); background: rgba(245, 158, 11, 0.08); }
+    .insight-chip.danger { border-color: rgba(239, 68, 68, 0.4); background: rgba(239, 68, 68, 0.09); }
+    .insight-chip.info { border-color: rgba(6, 182, 212, 0.3); background: rgba(6, 182, 212, 0.06); }
+    .insight-dot { width: 8px; height: 8px; border-radius: 50%; flex-shrink: 0; }
+    .insight-chip.good .insight-dot { background: var(--green); }
+    .insight-chip.warn .insight-dot { background: var(--amber); }
+    .insight-chip.danger .insight-dot { background: var(--red); }
+    .insight-chip.info .insight-dot { background: var(--cyan); }
+    .insight-title { font-weight: 700; color: var(--text); }
+    .insight-sub { color: var(--muted); font-size: 11.5px; margin-left: 4px; }
+
+    /* Empty-state Banner */
+    .banner {
+      display: none; align-items: center; justify-content: space-between;
+      flex-wrap: wrap; gap: 12px; padding: 12px 16px; border-radius: var(--radius);
+      background: rgba(139, 92, 246, 0.1); border: 1px solid rgba(139, 92, 246, 0.35);
+      margin-bottom: 16px; font-size: 13px;
+    }
+    .banner.show { display: flex; }
+    .banner code { font-family: var(--mono); background: rgba(0,0,0,0.35); padding: 2px 6px; border-radius: 5px; font-size: 12px; }
 
     /* Section Headings */
     .section-header {
-      display: flex;
-      align-items: center;
-      justify-content: space-between;
-      flex-wrap: wrap;
-      gap: 10px;
-      margin: 22px 0 12px;
+      display: flex; align-items: center; justify-content: space-between;
+      flex-wrap: wrap; gap: 10px; margin: 20px 0 11px;
     }
     .section-title {
-      font-size: 13px;
-      font-weight: 700;
-      text-transform: uppercase;
-      letter-spacing: 0.08em;
-      color: var(--muted);
+      font-size: 12.5px; font-weight: 700; text-transform: uppercase;
+      letter-spacing: 0.08em; color: var(--muted);
     }
 
-    /* Grid Layouts */
-    .hero-grid {
-      display: grid;
-      grid-template-columns: repeat(3, minmax(0, 1fr));
-      gap: 16px;
-    }
-    .kpi-grid {
-      display: grid;
-      grid-template-columns: repeat(4, minmax(0, 1fr));
-      gap: 14px;
-    }
-    .viz-grid {
-      display: grid;
-      grid-template-columns: 1.65fr 1fr;
-      gap: 16px;
-    }
-    .bottom-grid {
-      display: grid;
-      grid-template-columns: 1.35fr 1fr;
-      gap: 16px;
-      margin-top: 16px;
-    }
+    /* Grids */
+    .hero-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 15px; }
+    .kpi-grid { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 13px; }
+    .viz-grid { display: grid; grid-template-columns: 1.55fr 1fr; gap: 15px; }
+    .bottom-grid { display: grid; grid-template-columns: 1.25fr 1fr; gap: 15px; margin-top: 15px; }
+    .hidden-section { display: none !important; }
 
-    @media (max-width: 1024px) {
+    @media (max-width: 1040px) {
       .hero-grid, .viz-grid, .bottom-grid { grid-template-columns: 1fr; }
       .kpi-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
     }
-    @media (max-width: 600px) {
-      .kpi-grid { grid-template-columns: 1fr; }
-    }
+    @media (max-width: 600px) { .kpi-grid { grid-template-columns: 1fr; } }
 
     /* Cards */
     .card {
       background: linear-gradient(180deg, rgba(23, 32, 51, 0.72), rgba(18, 24, 38, 0.96));
       border: 1px solid var(--border);
       border-radius: var(--radius);
-      padding: 18px;
+      padding: 17px;
       position: relative;
       overflow: hidden;
     }
-
-    .card-top {
-      display: flex;
-      align-items: flex-start;
-      justify-content: space-between;
-      gap: 8px;
-      margin-bottom: 12px;
-    }
-    .card-label {
-      font-size: 12.5px;
-      font-weight: 600;
-      color: var(--muted);
-    }
+    .card-top { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 12px; }
+    .card-label { font-size: 12.5px; font-weight: 600; color: var(--muted); }
 
     .badge {
-      font-size: 11px;
-      font-weight: 600;
-      padding: 3px 8px;
-      border-radius: 999px;
-      border: 1px solid var(--border);
-      background: rgba(255, 255, 255, 0.03);
-      color: var(--muted);
-      white-space: nowrap;
+      font-size: 11px; font-weight: 600; padding: 3px 8px; border-radius: 999px;
+      border: 1px solid var(--border); background: rgba(255,255,255,0.03);
+      color: var(--muted); white-space: nowrap;
     }
     .badge.green { color: #34d399; border-color: rgba(16, 185, 129, 0.35); background: rgba(16, 185, 129, 0.1); }
     .badge.amber { color: #fbbf24; border-color: rgba(245, 158, 11, 0.35); background: rgba(245, 158, 11, 0.1); }
@@ -244,403 +222,298 @@
     .badge.cyan { color: #67e8f9; border-color: rgba(6, 182, 212, 0.35); background: rgba(6, 182, 212, 0.1); }
 
     /* Ring Gauge */
-    .gauge-row {
-      display: flex;
-      align-items: center;
-      gap: 18px;
-    }
-
-    .ring-wrap {
-      position: relative;
-      width: 108px;
-      height: 108px;
-      flex-shrink: 0;
-    }
-    .ring-wrap svg { transform: rotate(-90deg); width: 108px; height: 108px; }
+    .gauge-row { display: flex; align-items: center; gap: 16px; }
+    .ring-wrap { position: relative; width: 106px; height: 106px; flex-shrink: 0; }
+    .ring-wrap svg { transform: rotate(-90deg); width: 106px; height: 106px; }
     .ring-bg { fill: none; stroke: #1e2a42; stroke-width: 9; }
-    .ring-fg {
-      fill: none;
-      stroke-width: 9;
-      stroke-linecap: round;
-      transition: stroke-dashoffset 0.55s ease, stroke 0.3s ease;
-    }
+    .ring-fg { fill: none; stroke-width: 9; stroke-linecap: round; transition: stroke-dashoffset 0.55s ease, stroke 0.3s ease; }
     .ring-center {
-      position: absolute;
-      inset: 0;
-      display: flex;
-      flex-direction: column;
-      align-items: center;
-      justify-content: center;
-      text-align: center;
+      position: absolute; inset: 0; display: flex; flex-direction: column;
+      align-items: center; justify-content: center; text-align: center;
     }
-    .ring-pct { font-size: 21px; font-weight: 800; font-family: var(--mono); }
-    .ring-sub { font-size: 10.5px; color: var(--muted); text-transform: uppercase; letter-spacing: 0.05em; }
+    .ring-pct { font-size: 20px; font-weight: 800; font-family: var(--mono); }
+    .ring-sub { font-size: 10px; color: var(--muted); text-transform: uppercase; letter-spacing: 0.05em; }
 
     .gauge-info { flex: 1; min-width: 0; }
-    .big-left {
-      font-size: 24px;
-      font-weight: 800;
-      letter-spacing: -0.02em;
-      font-family: var(--mono);
-      margin-bottom: 4px;
-    }
-    .meta-line {
-      font-size: 12.5px;
-      color: var(--muted);
-      margin-bottom: 3px;
-      white-space: nowrap;
-      overflow: hidden;
-      text-overflow: ellipsis;
-    }
+    .big-left { font-size: 23px; font-weight: 800; letter-spacing: -0.02em; font-family: var(--mono); margin-bottom: 4px; }
+    .meta-line { font-size: 12px; color: var(--muted); margin-bottom: 3px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
     .meta-line strong { color: var(--text); font-weight: 600; }
 
+    .pace-line {
+      margin-top: 6px; padding: 4px 8px; border-radius: 7px; font-size: 11px;
+      background: rgba(16, 185, 129, 0.09); border: 1px solid rgba(16, 185, 129, 0.25); color: #6ee7b7;
+      white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+    }
+    .pace-line.caution { background: rgba(245, 158, 11, 0.1); border-color: rgba(245, 158, 11, 0.35); color: #fcd34d; }
+    .pace-line.critical { background: rgba(239, 68, 68, 0.12); border-color: rgba(239, 68, 68, 0.4); color: #fca5a5; }
+    .pace-line.idle { background: rgba(142, 160, 188, 0.08); border-color: var(--border); color: var(--muted); }
+
     /* Meter Bars */
-    .meter-block { margin-bottom: 14px; }
+    .meter-block { margin-bottom: 13px; }
     .meter-block:last-child { margin-bottom: 0; }
-    .meter-head {
-      display: flex;
-      justify-content: space-between;
-      align-items: baseline;
-      font-size: 12.5px;
-      margin-bottom: 6px;
-    }
-    .meter-head .val { font-family: var(--mono); font-weight: 700; }
-    .meter-track {
-      height: 10px;
-      border-radius: 999px;
-      background: #1d2940;
-      overflow: hidden;
-      margin-bottom: 5px;
-    }
-    .meter-fill {
-      height: 100%;
-      border-radius: 999px;
-      transition: width 0.5s ease;
-    }
-    .meter-foot {
-      display: flex;
-      justify-content: space-between;
-      font-size: 11.5px;
-      color: var(--muted);
-      font-family: var(--mono);
-    }
+    .meter-head { display: flex; justify-content: space-between; align-items: baseline; font-size: 12px; margin-bottom: 5px; gap: 8px; }
+    .meter-head .val { font-family: var(--mono); font-weight: 700; white-space: nowrap; }
+    .meter-track { height: 9px; border-radius: 999px; background: #1d2940; overflow: hidden; margin-bottom: 4px; }
+    .meter-fill { height: 100%; border-radius: 999px; transition: width 0.5s ease; }
+    .meter-foot { display: flex; justify-content: space-between; font-size: 11px; color: var(--muted); font-family: var(--mono); }
 
     /* Tabs */
     .tabs {
-      display: inline-flex;
-      background: var(--surface);
-      border: 1px solid var(--border);
-      border-radius: 10px;
-      padding: 3px;
-      gap: 2px;
+      display: inline-flex; background: var(--surface); border: 1px solid var(--border);
+      border-radius: 10px; padding: 3px; gap: 2px;
     }
     .tab-btn {
-      border: none;
-      background: transparent;
-      color: var(--muted);
-      padding: 5px 11px;
-      border-radius: 7px;
-      font-size: 12px;
-      font-weight: 600;
+      border: none; background: transparent; color: var(--muted);
+      padding: 5px 10px; border-radius: 7px; font-size: 12px; font-weight: 600;
     }
-    .tab-btn.active {
-      background: var(--surface-2);
-      color: var(--text);
-      border: 1px solid #304263;
-    }
+    .tab-btn.active { background: var(--surface-2); color: var(--text); border: 1px solid #304263; }
 
     /* KPI Cards */
-    .kpi-value {
-      font-size: 27px;
-      font-weight: 800;
-      font-family: var(--mono);
-      letter-spacing: -0.02em;
-      margin: 4px 0 6px;
-    }
-    .kpi-sub { font-size: 12px; color: var(--muted); }
+    .kpi-value { font-size: 26px; font-weight: 800; font-family: var(--mono); letter-spacing: -0.02em; margin: 4px 0 5px; }
+    .kpi-sub { font-size: 11.5px; color: var(--muted); }
 
     /* Stacked Composition Bar */
-    .stack-bar {
-      display: flex;
-      height: 10px;
-      border-radius: 999px;
-      overflow: hidden;
-      background: #1d2940;
-      margin: 10px 0 8px;
-      gap: 1px;
-    }
-    .legend {
-      display: flex;
-      flex-wrap: wrap;
-      gap: 10px 14px;
-      font-size: 11.5px;
-      color: var(--muted);
-    }
+    .stack-bar { display: flex; height: 10px; border-radius: 999px; overflow: hidden; background: #1d2940; margin: 8px 0 8px; gap: 1px; }
+    .legend { display: flex; flex-wrap: wrap; gap: 8px 13px; font-size: 11.5px; color: var(--muted); }
     .legend-item { display: inline-flex; align-items: center; gap: 5px; }
     .swatch { width: 9px; height: 9px; border-radius: 3px; }
 
     /* Chart */
     .chart-box { width: 100%; height: 220px; position: relative; }
     .chart-tooltip {
-      position: absolute;
-      pointer-events: none;
-      background: #0d1422;
-      border: 1px solid #364a6e;
-      border-radius: 9px;
-      padding: 8px 10px;
-      font-size: 11.5px;
-      font-family: var(--mono);
-      color: var(--text);
-      box-shadow: 0 8px 24px rgba(0, 0, 0, 0.45);
-      display: none;
-      z-index: 10;
-      min-width: 170px;
+      position: absolute; pointer-events: none; background: #0d1422; border: 1px solid #364a6e;
+      border-radius: 9px; padding: 8px 10px; font-size: 11.5px; font-family: var(--mono);
+      color: var(--text); box-shadow: 0 8px 24px rgba(0,0,0,0.45); display: none; z-index: 10; min-width: 175px;
     }
 
-    /* Tables */
-    table { width: 100%; border-collapse: collapse; font-size: 12.5px; }
+    /* Tables & Search */
+    .search-input {
+      padding: 4px 9px !important; font-size: 11.5px !important; width: 170px;
+      background: var(--bg) !important; border-radius: 7px !important;
+    }
+    table { width: 100%; border-collapse: collapse; font-size: 12px; }
     th {
-      text-align: left;
-      font-size: 11px;
-      text-transform: uppercase;
-      letter-spacing: 0.06em;
-      color: var(--dim);
-      padding: 0 8px 9px;
-      border-bottom: 1px solid var(--border);
+      text-align: left; font-size: 10.5px; text-transform: uppercase; letter-spacing: 0.06em;
+      color: var(--dim); padding: 0 8px 8px; border-bottom: 1px solid var(--border);
     }
-    td {
-      padding: 9px 8px;
-      border-bottom: 1px solid rgba(35, 48, 72, 0.55);
-      font-family: var(--mono);
-      font-size: 12px;
-    }
+    td { padding: 8px; border-bottom: 1px solid rgba(35, 48, 72, 0.55); font-family: var(--mono); font-size: 11.5px; }
     td.text-col { font-family: var(--sans); font-weight: 500; }
     tr:last-child td { border-bottom: none; }
 
-    /* Toggles */
-    .toggle-list { display: flex; flex-direction: column; gap: 9px; margin-bottom: 14px; }
-    .toggle-row {
-      display: flex;
-      align-items: center;
-      justify-content: space-between;
-      gap: 10px;
-      padding: 8px 11px;
-      border-radius: 10px;
-      background: rgba(255, 255, 255, 0.025);
-      border: 1px solid rgba(35, 48, 72, 0.7);
-      font-size: 12.5px;
-    }
-    .toggle-row small { display: block; font-size: 11px; color: var(--muted); }
+    /* Toggles & Sub-Rules */
+    .toggle-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; margin-bottom: 10px; }
+    @media (max-width: 680px) { .toggle-grid { grid-template-columns: 1fr; } }
 
-    .switch {
-      position: relative;
-      width: 38px;
-      height: 21px;
-      flex-shrink: 0;
+    .toggle-row {
+      display: flex; align-items: center; justify-content: space-between; gap: 8px;
+      padding: 8px 10px; border-radius: 10px;
+      background: rgba(255,255,255,0.025); border: 1px solid rgba(35, 48, 72, 0.72);
+      font-size: 12px;
     }
+    .toggle-row strong { display: block; font-size: 12px; }
+    .toggle-row small { display: block; font-size: 10.5px; color: var(--muted); }
+
+    .auto-box {
+      padding: 10px 11px; border-radius: 10px; margin-bottom: 12px;
+      background: rgba(139, 92, 246, 0.06); border: 1px solid rgba(139, 92, 246, 0.25);
+    }
+    .auto-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 8px; }
+    .auto-chips { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 8px; }
+    .rule-pill {
+      display: inline-flex; align-items: center; gap: 5px; font-size: 11px; font-family: var(--mono);
+      padding: 4px 8px; border-radius: 7px; cursor: pointer;
+      background: var(--surface); border: 1px solid var(--border); color: var(--muted);
+    }
+    .rule-pill.on { border-color: rgba(16, 185, 129, 0.45); background: rgba(16, 185, 129, 0.12); color: #6ee7b7; }
+    .rule-pill input { display: none; }
+
+    .thresh-row {
+      display: flex; flex-wrap: wrap; align-items: center; gap: 12px; font-size: 11px; color: var(--muted);
+    }
+    .thresh-row label { display: inline-flex; align-items: center; gap: 5px; }
+    .thresh-input {
+      width: 54px !important; padding: 3px 6px !important; font-size: 11.5px !important;
+      font-family: var(--mono) !important; text-align: center; background: var(--bg) !important;
+    }
+
+    .switch { position: relative; width: 36px; height: 20px; flex-shrink: 0; }
     .switch input { opacity: 0; width: 0; height: 0; }
-    .slider {
-      position: absolute;
-      inset: 0;
-      background: #27354f;
-      border-radius: 999px;
-      cursor: pointer;
-      transition: 0.2s;
-    }
+    .slider { position: absolute; inset: 0; background: #27354f; border-radius: 999px; cursor: pointer; transition: 0.2s; }
     .slider:before {
-      content: "";
-      position: absolute;
-      width: 15px;
-      height: 15px;
-      left: 3px;
-      top: 3px;
-      border-radius: 50%;
-      background: #fff;
-      transition: 0.2s;
+      content: ""; position: absolute; width: 14px; height: 14px; left: 3px; top: 3px;
+      border-radius: 50%; background: #fff; transition: 0.2s;
     }
     .switch input:checked + .slider { background: var(--green); }
-    .switch input:checked + .slider:before { transform: translateX(17px); }
+    .switch input:checked + .slider:before { transform: translateX(16px); }
 
     /* Event Feed */
-    .feed {
-      display: flex;
-      flex-direction: column;
-      gap: 7px;
-      max-height: 195px;
-      overflow-y: auto;
-    }
+    .feed { display: flex; flex-direction: column; gap: 6px; max-height: 175px; overflow-y: auto; }
     .feed-item {
-      display: flex;
-      justify-content: space-between;
-      align-items: center;
-      gap: 10px;
-      padding: 7px 10px;
-      border-radius: 8px;
-      background: rgba(139, 92, 246, 0.06);
-      border: 1px solid rgba(139, 92, 246, 0.18);
-      font-size: 12px;
+      display: flex; justify-content: space-between; align-items: center; gap: 10px;
+      padding: 6px 10px; border-radius: 8px;
+      background: rgba(139, 92, 246, 0.06); border: 1px solid rgba(139, 92, 246, 0.18); font-size: 11.5px;
     }
     .feed-label { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--text); }
     .feed-saved { font-family: var(--mono); font-weight: 700; color: #34d399; white-space: nowrap; }
 
     /* Modal */
     .modal-backdrop {
-      position: fixed;
-      inset: 0;
-      background: rgba(5, 8, 14, 0.75);
-      display: none;
-      align-items: center;
-      justify-content: center;
-      z-index: 50;
-      padding: 16px;
+      position: fixed; inset: 0; background: rgba(5, 8, 14, 0.75);
+      display: none; align-items: center; justify-content: center; z-index: 50; padding: 16px;
     }
     .modal-backdrop.open { display: flex; }
     .modal {
-      width: 100%;
-      max-width: 440px;
-      background: var(--surface);
-      border: 1px solid var(--border);
-      border-radius: 16px;
-      padding: 20px;
+      width: 100%; max-width: 440px; background: var(--surface);
+      border: 1px solid var(--border); border-radius: 16px; padding: 20px;
     }
     .modal h2 { font-size: 16px; margin-bottom: 12px; }
     .field { margin-bottom: 12px; }
     .field label { display: block; font-size: 12px; color: var(--muted); margin-bottom: 4px; }
-    .field input {
-      width: 100%;
-      background: var(--bg);
-      color: var(--text);
-      border: 1px solid var(--border);
-      border-radius: 8px;
-      padding: 8px 10px;
-      font-family: var(--mono);
-      font-size: 13px;
-    }
+    .field input { width: 100%; background: var(--bg); font-family: var(--mono); font-size: 13px; }
     .modal-actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 14px; }
-    .empty-msg { color: var(--dim); font-size: 12.5px; padding: 14px 4px; text-align: center; }
+    .empty-msg { color: var(--dim); font-size: 12px; padding: 14px 4px; text-align: center; }
 
-    /* Quick Claude Commands Strip */
-    .cmd-strip {
-      display: flex;
-      flex-wrap: wrap;
-      align-items: center;
-      gap: 8px;
-      padding: 10px 14px;
-      margin-bottom: 18px;
-      border-radius: var(--radius);
-      background: rgba(18, 24, 38, 0.85);
-      border: 1px solid var(--border);
+    /* Toast */
+    .toast {
+      position: fixed; right: 20px; bottom: 20px; z-index: 9000;
+      padding: 9px 14px; border-radius: 10px;
+      background: #0e182b; border: 1px solid rgba(16, 185, 129, 0.45);
+      color: #6ee7b7; font-size: 12.5px; font-weight: 600;
+      box-shadow: 0 10px 26px rgba(0,0,0,0.45);
+      opacity: 0; transform: translateY(8px); pointer-events: none;
+      transition: opacity 0.16s ease, transform 0.16s ease;
     }
-    .cmd-strip-label {
-      font-size: 11.5px;
-      font-weight: 700;
-      text-transform: uppercase;
-      letter-spacing: 0.07em;
-      color: var(--muted);
-      margin-right: 4px;
-    }
-    .cmd-chip {
-      font-family: var(--mono);
-      font-size: 12px;
-      padding: 5px 10px;
-      border-radius: 8px;
-      background: var(--surface-2);
-      border: 1px solid #2a3a57;
-      color: #c7d9f7;
-    }
-    .cmd-chip:hover {
-      border-color: var(--cyan);
-      color: #ffffff;
-      background: rgba(6, 182, 212, 0.14);
-    }
-    .cmd-chip.copied {
-      border-color: var(--green);
-      color: #34d399;
-      background: rgba(16, 185, 129, 0.14);
-    }
+    .toast.show { opacity: 1; transform: translateY(0); }
 
     /* Global Floating Hover Tooltip */
     .hover-tip {
-      position: fixed;
-      z-index: 9999;
-      pointer-events: none;
-      max-width: 290px;
-      padding: 9px 12px;
-      border-radius: 10px;
-      background: #0c1322;
-      border: 1px solid #3a5078;
-      box-shadow: 0 12px 30px rgba(0, 0, 0, 0.55);
-      color: var(--text);
-      font-size: 12px;
-      line-height: 1.45;
-      opacity: 0;
-      transform: translateY(4px);
-      transition: opacity 0.12s ease, transform 0.12s ease;
+      position: fixed; z-index: 9999; pointer-events: none; max-width: 300px;
+      padding: 9px 12px; border-radius: 10px; background: #0c1322;
+      border: 1px solid #3a5078; box-shadow: 0 12px 30px rgba(0,0,0,0.55);
+      color: var(--text); font-size: 12px; line-height: 1.45;
+      opacity: 0; transform: translateY(4px); transition: opacity 0.12s ease, transform 0.12s ease;
     }
-    .hover-tip.visible {
-      opacity: 1;
-      transform: translateY(0);
+    .hover-tip.visible { opacity: 1; transform: translateY(0); }
+    .hover-tip-title { font-weight: 700; font-size: 12px; color: #67e8f9; margin-bottom: 3px; }
+    .hover-tip-body { color: #cbd5e1; font-size: 11.5px; }
+
+    /* Compact Mini-HUD Mode (ideal inside Claude Desktop PiP / inline quick-check) */
+    .mini-hud {
+      display: none;
+      align-items: center;
+      justify-content: space-between;
+      flex-wrap: wrap;
+      gap: 10px;
+      padding: 12px 15px;
+      border-radius: var(--radius);
+      background: linear-gradient(135deg, rgba(23, 32, 51, 0.95), rgba(14, 20, 34, 0.98));
+      border: 1px solid #2e4063;
+      margin-bottom: 10px;
     }
-    .hover-tip-title {
-      font-weight: 700;
-      font-size: 12px;
-      color: #67e8f9;
-      margin-bottom: 3px;
+    .mini-stats {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 10px 16px;
+      font-family: var(--mono);
+      font-size: 12.5px;
     }
-    .hover-tip-body {
-      color: #cbd5e1;
-      font-size: 11.5px;
-    }
+    .mini-stat { display: inline-flex; align-items: center; gap: 6px; }
+    .mini-stat span.lbl { color: var(--muted); font-family: var(--sans); font-size: 11.5px; }
+    body.compact-mode .mini-hud { display: flex; }
+    body.compact-mode header,
+    body.compact-mode .subbar,
+    body.compact-mode .insights-row,
+    body.compact-mode .banner,
+    body.compact-mode .section-header,
+    body.compact-mode .hero-grid,
+    body.compact-mode #analyticsSection,
+    body.compact-mode #bottomGrid { display: none !important; }
   </style>
 </head>
 <body>
   <div class="container">
+    <!-- Compact Mini-HUD Bar (1-click toggle or Claude Desktop PiP mode) -->
+    <div class="mini-hud" id="miniHud">
+      <div class="mini-stats">
+        <strong style="color:#67e8f9;">⚡ claude-turbo</strong>
+        <span class="mini-stat"><span class="lbl">Ctx</span><strong id="miniCtx">—</strong></span>
+        <span class="mini-stat"><span class="lbl">5h</span><strong id="mini5h">—</strong></span>
+        <span class="mini-stat"><span class="lbl">7d</span><strong id="mini7d">—</strong></span>
+        <span class="mini-stat"><span class="lbl">Saved</span><strong style="color:#c4b5fd;" id="miniSaved">—</strong></span>
+      </div>
+      <div style="display:flex;align-items:center;gap:6px;">
+        <button id="miniRefreshBtn" type="button" style="padding:4px 9px;font-size:11.5px;" data-tip-title="Refresh Mini-HUD" data-tip="Pull the latest token usage and remaining quota right now.">Refresh</button>
+        <button id="miniExpandBtn" type="button" class="primary" style="padding:4px 10px;font-size:11.5px;" data-tip-title="Expand Full Cockpit" data-tip="Switch back to the full interactive dashboard with charts, sessions, and optimizer toggles.">Expand Full UI</button>
+      </div>
+    </div>
+
     <header>
       <div class="brand">
         <div class="logo">⚡</div>
         <div>
-          <h1>claude-turbo</h1>
-          <p>Live Token Usage, Remaining Quota &amp; Efficiency Cockpit</p>
+          <div class="brand-row">
+            <h1>claude-turbo</h1>
+            <span class="ver-pill">v1.1</span>
+          </div>
+          <p>Live Token Usage, Remaining Quota, Burn Forecast &amp; Efficiency Cockpit</p>
         </div>
       </div>
 
       <div class="controls">
-        <span class="pill" id="livePill" data-tip-title="Live Data Feed" data-tip="Polls your local ~/.claude/projects transcripts, live status bar HUD, and saved-token metrics every 4 seconds."><span class="dot" id="liveDot"></span><span id="liveText">Live</span></span>
-        <select id="planSelect" data-tip-title="Claude Plan Preset" data-tip="Pick your Claude subscription or API tier to calibrate your 5-hour, 7-day, and monthly remaining quota estimates.">
+        <span class="pill" id="livePill" data-tip-title="Real-Time Data Feed" data-tip="Uses live Server-Sent Events (SSE) with mtime-cached transcript parsing for instant low-CPU updates, or MCP App postMessage inside Claude Desktop."><span class="dot" id="liveDot"></span><span id="liveText">Live</span></span>
+        <select id="planSelect" data-tip-title="Claude Plan Preset" data-tip="Pick your Claude subscription or API tier to calibrate 5-hour, 7-day, and monthly remaining quota estimates.">
           <option value="pro">Claude Pro ($20/mo)</option>
           <option value="max5x">Claude Max 5x ($100/mo)</option>
           <option value="max20x">Claude Max 20x ($200/mo)</option>
           <option value="api">API Pay-As-You-Go</option>
         </select>
-        <button id="budgetBtn" type="button" data-tip-title="Custom Quota Limits" data-tip="Set custom 5-hour token limits, 7-day limits, monthly USD budget, and context window size.">Custom Limits</button>
-        <button id="demoBtn" type="button" data-tip-title="Demo Preview Mode" data-tip="Toggle between your real local Claude Code sessions and realistic sample data to preview every gauge and chart.">Demo Preview</button>
-        <button id="refreshBtn" type="button" data-tip-title="Refresh Now" data-tip="Immediately re-scan Claude transcripts, live status bar state, and saved-token telemetry.">Refresh</button>
+        <button id="budgetBtn" type="button" data-tip-title="Custom Quota Limits (L)" data-tip="Set custom 5-hour token limits, 7-day limits, monthly USD budget, and context window size. Shortcut: L">Custom Limits</button>
+        <button id="copySummaryBtn" type="button" data-tip-title="Copy Sanitized Summary" data-tip="Copy a clean markdown summary of your usage, cache hit rate, and tokens saved (zero personal paths or private repo names).">Copy Report</button>
+        <button id="compactBtn" type="button" data-tip-title="Compact Mini-HUD (M)" data-tip="Collapse the cockpit into a single-row live token & quota bar — great inside Claude Desktop or side-by-side coding. Shortcut: M">Mini HUD</button>
+        <button id="pipBtn" type="button" style="display:none;" data-tip-title="Pin Floating Mini-HUD (PiP)" data-tip="Float Claude Turbo as a Picture-in-Picture overlay inside Claude Desktop while you chat.">Pin PiP</button>
+        <button id="fullscreenBtn" type="button" style="display:none;" data-tip-title="Toggle Fullscreen" data-tip="Expand Claude Turbo to fullscreen inside Claude Desktop or return to inline chat view.">Fullscreen</button>
+        <button id="demoBtn" type="button" data-tip-title="Demo Preview Mode (D)" data-tip="Toggle between your real local Claude Code sessions and sanitized sample data. Shortcut: D">Demo Preview</button>
+        <button id="refreshBtn" type="button" data-tip-title="Refresh Now (R)" data-tip="Immediately re-scan Claude transcripts, live HUD state, and saved-token metrics. Shortcut: R">Refresh</button>
       </div>
     </header>
 
     <div class="banner" id="emptyBanner">
       <div>
         <strong>No local Claude Code sessions found yet</strong> in <code>~/.claude/projects/</code>.
-        Start a Claude Code session (or run <code>node cli/turbo.mjs install --global</code> to wire the live status bar) and data will appear here automatically.
+        Start a Claude Code session and your live metrics will stream in automatically.
       </div>
-      <button class="primary" id="bannerDemoBtn" type="button" data-tip-title="Preview Sample Data" data-tip="Load realistic sample token usage and quota gauges so you can explore the dashboard before starting a Claude session.">Preview with Sample Data</button>
+      <button class="primary" id="bannerDemoBtn" type="button" data-tip-title="Preview Sample Data" data-tip="Load realistic sample token usage, burn-rate forecast, and quota gauges.">Preview with Sample Data</button>
     </div>
 
-    <div class="cmd-strip" id="cmdStrip">
-      <span class="cmd-strip-label">Claude Commands (hover for info · click to copy):</span>
-      <button type="button" class="cmd-chip" data-copy="/clear" data-tip-title="/clear — Reset Context to 0%" data-tip="Start a completely fresh session when switching to an unrelated task. Biggest single token saver in Claude Code.">/clear</button>
-      <button type="button" class="cmd-chip" data-copy="/compact" data-tip-title="/compact — Compress History" data-tip="Summarizes conversation history when context reaches 50-60%. claude-turbo automatically preserves git state, decisions, and next steps.">/compact</button>
-      <button type="button" class="cmd-chip" data-copy="/plan-first" data-tip-title="/plan-first — Plan Before Editing" data-tip="Makes Claude map impacted files cheaply with code-lens and lay out a short verified plan before touching multiple files.">/plan-first</button>
-      <button type="button" class="cmd-chip" data-copy="/smart-debug" data-tip-title="/smart-debug — Root-Cause Debugging" data-tip="Enforces a scientific reproduce-isolate-fix loop instead of token-burning trial-and-error edits.">/smart-debug</button>
-      <button type="button" class="cmd-chip" data-copy="/audit-diff" data-tip-title="/audit-diff — Isolated Code Review" data-tip="Audits your current git diff for bugs, regressions, and edge cases inside a forked context without bloating your main chat.">/audit-diff</button>
-      <button type="button" class="cmd-chip" data-copy="/handoff" data-tip-title="/handoff — Zero-Loss Checkpoint" data-tip="Writes a compact .claude-turbo-handoff.md summary so you can run /clear safely and continue in a fresh session.">/handoff</button>
-      <button type="button" class="cmd-chip" data-copy="/turbo-stats" data-tip-title="/turbo-stats — In-Chat Usage Report" data-tip="Prints your active context left, quota remaining, and exact tokens saved by claude-turbo directly inside Claude Code.">/turbo-stats</button>
+    <!-- SUBBAR: VIEW FOCUS TABS + CLAUDE COMMAND CHIPS -->
+    <div class="subbar">
+      <div class="tabs" id="viewTabs" data-tip-title="Dashboard Focus View" data-tip="Show everything at once or focus cleanly on Analytics, Optimizers, or Sessions.">
+        <button class="tab-btn active" data-view="all">All</button>
+        <button class="tab-btn" data-view="analytics">Analytics</button>
+        <button class="tab-btn" data-view="controls">Optimizers</button>
+        <button class="tab-btn" data-view="sessions">Sessions</button>
+      </div>
+
+      <div class="cmd-strip" id="cmdStrip">
+        <span class="cmd-strip-label">Claude Commands:</span>
+        <button type="button" class="cmd-chip" data-copy="/clear" data-tip-title="/clear — Reset Context to 0%" data-tip="Start a fresh session when switching to an unrelated task. Biggest single token saver in Claude Code.">/clear</button>
+        <button type="button" class="cmd-chip" data-copy="/compact" data-tip-title="/compact — Compress History" data-tip="Summarizes history around 50-60% context. claude-turbo preserves git state, decisions, and next steps automatically.">/compact</button>
+        <button type="button" class="cmd-chip" data-copy="/plan-first" data-tip-title="/plan-first — Plan Before Editing" data-tip="Maps impacted files via code-lens/impact_map and outputs a concise verified plan before touching multiple files.">/plan-first</button>
+        <button type="button" class="cmd-chip" data-copy="/smart-debug" data-tip-title="/smart-debug — Root-Cause Debugging" data-tip="Enforces a scientific reproduce-isolate-fix loop instead of token-burning trial-and-error edits.">/smart-debug</button>
+        <button type="button" class="cmd-chip" data-copy="/audit-diff" data-tip-title="/audit-diff — Isolated Code Review" data-tip="Reviews your current git diff and caller impact in a forked context without polluting your main chat.">/audit-diff</button>
+        <button type="button" class="cmd-chip" data-copy="/handoff" data-tip-title="/handoff — Zero-Loss Checkpoint" data-tip="Writes .claude-turbo-handoff.md and always asks for your permission before suggesting /clear.">/handoff</button>
+        <button type="button" class="cmd-chip" data-copy="/turbo-stats" data-tip-title="/turbo-stats — Open Dashboard in Claude" data-tip="Opens this interactive Claude Turbo cockpit inside Claude Desktop or prints a crisp terminal summary.">/turbo-stats</button>
+      </div>
     </div>
+
+    <!-- SMART EFFICIENCY INSIGHTS -->
+    <div class="insights-row" id="insightsRow"></div>
 
     <!-- HERO ROW: WHAT YOU HAVE LEFT -->
-    <div class="section-header" style="margin-top: 4px;">
+    <div class="section-header" style="margin-top: 2px;">
       <span class="section-title">What You Have Left Right Now</span>
-      <span class="badge" id="lastUpdatedBadge">Updated —</span>
+      <span class="badge" id="lastUpdatedBadge" data-tip-title="Keyboard Shortcuts" data-tip="R = Refresh · D = Demo Preview · L = Custom Limits · 1-5 = Timeframe Tabs · Esc = Close Modal">Updated —</span>
     </div>
 
     <div class="hero-grid">
@@ -652,9 +525,9 @@
         </div>
         <div class="gauge-row">
           <div class="ring-wrap">
-            <svg viewBox="0 0 108 108">
-              <circle class="ring-bg" cx="54" cy="54" r="45"></circle>
-              <circle class="ring-fg" id="ctxRing" cx="54" cy="54" r="45" stroke-dasharray="282.74" stroke-dashoffset="282.74"></circle>
+            <svg viewBox="0 0 106 106">
+              <circle class="ring-bg" cx="53" cy="53" r="44"></circle>
+              <circle class="ring-fg" id="ctxRing" cx="53" cy="53" r="44" stroke-dasharray="276.46" stroke-dashoffset="276.46"></circle>
             </svg>
             <div class="ring-center">
               <div class="ring-pct" id="ctxRemPct">100%</div>
@@ -670,17 +543,17 @@
         </div>
       </div>
 
-      <!-- 2. 5-Hour Rolling Quota Left -->
+      <!-- 2. 5-Hour Rolling Quota Left + Burn Rate Forecast -->
       <div class="card">
         <div class="card-top">
-          <span class="card-label">5-Hour Rolling Quota Left</span>
+          <span class="card-label">5-Hour Rolling Quota &amp; Burn Pace</span>
           <span class="badge" id="q5SourceBadge">—</span>
         </div>
         <div class="gauge-row">
           <div class="ring-wrap">
-            <svg viewBox="0 0 108 108">
-              <circle class="ring-bg" cx="54" cy="54" r="45"></circle>
-              <circle class="ring-fg" id="q5Ring" cx="54" cy="54" r="45" stroke-dasharray="282.74" stroke-dashoffset="282.74"></circle>
+            <svg viewBox="0 0 106 106">
+              <circle class="ring-bg" cx="53" cy="53" r="44"></circle>
+              <circle class="ring-fg" id="q5Ring" cx="53" cy="53" r="44" stroke-dasharray="276.46" stroke-dashoffset="276.46"></circle>
             </svg>
             <div class="ring-center">
               <div class="ring-pct" id="q5RemPct">100%</div>
@@ -690,8 +563,8 @@
           <div class="gauge-info">
             <div class="big-left" id="q5RemTokens">—</div>
             <div class="meta-line" id="q5UsedLine">Used: <strong>0</strong></div>
-            <div class="meta-line" id="q5ResetLine">Reset: <strong>—</strong></div>
-            <div class="meta-line" id="q5TurnsLine">Turns in 5h: <strong>0</strong></div>
+            <div class="meta-line" id="q5ResetLine">Window: <strong>—</strong></div>
+            <div class="pace-line idle" id="q5PaceLine" data-tip-title="Live Burn-Rate Predictor" data-tip="Projects how long your remaining 5-hour quota will last at your recent hourly token pace compared to your window reset time.">Idle — no recent activity</div>
           </div>
         </div>
       </div>
@@ -700,7 +573,7 @@
       <div class="card">
         <div class="card-top">
           <span class="card-label">7-Day Quota &amp; Monthly Budget Left</span>
-          <span class="badge" id="planBadge">Pro</span>
+          <span class="badge" id="planBadge">Claude Pro</span>
         </div>
 
         <div class="meter-block">
@@ -730,82 +603,90 @@
     </div>
 
     <!-- USAGE KPIS -->
-    <div class="section-header">
-      <span class="section-title">Token Consumption &amp; Savings</span>
-      <div class="tabs" id="windowTabs">
-        <button class="tab-btn" data-win="fiveHour" data-tip-title="Rolling 5-Hour Window" data-tip="View token usage, cache hit rate, and estimated cost over the last 5 hours (matches Claude's short rolling rate-limit window).">5 Hours</button>
-        <button class="tab-btn active" data-win="today" data-tip-title="Today's Usage" data-tip="View all Claude Code tokens, cache hits, and API-equivalent cost recorded since local midnight.">Today</button>
-        <button class="tab-btn" data-win="sevenDay" data-tip-title="Rolling 7-Day Window" data-tip="View token usage and cost across the last 7 days (matches Claude's weekly quota window).">7 Days</button>
-        <button class="tab-btn" data-win="thirtyDay" data-tip-title="Rolling 30-Day Window" data-tip="View monthly token totals, model mix, and spend against your monthly budget.">30 Days</button>
-        <button class="tab-btn" data-win="allTime" data-tip-title="All-Time Local History" data-tip="View cumulative usage across all local Claude Code session transcripts scanned on this machine.">All Time</button>
+    <div id="analyticsSection">
+      <div class="section-header">
+        <span class="section-title">Token Consumption &amp; Savings</span>
+        <div class="tabs" id="windowTabs">
+          <button class="tab-btn" data-win="fiveHour" data-tip-title="Rolling 5-Hour Window (1)" data-tip="Token usage, cache hit rate, and estimated cost over the last 5 hours.">5 Hours</button>
+          <button class="tab-btn active" data-win="today" data-tip-title="Today's Usage (2)" data-tip="All Claude Code tokens, cache hits, and API-equivalent cost since local midnight.">Today</button>
+          <button class="tab-btn" data-win="sevenDay" data-tip-title="Rolling 7-Day Window (3)" data-tip="Token usage and cost across the last 7 days.">7 Days</button>
+          <button class="tab-btn" data-win="thirtyDay" data-tip-title="Rolling 30-Day Window (4)" data-tip="Monthly token totals, model mix, and spend vs budget.">30 Days</button>
+          <button class="tab-btn" data-win="allTime" data-tip-title="All-Time Local History (5)" data-tip="Cumulative usage across all local Claude Code session transcripts.">All Time</button>
+        </div>
       </div>
-    </div>
 
-    <div class="kpi-grid">
-      <div class="card">
-        <div class="card-label">Total Tokens Used</div>
-        <div class="kpi-value" id="kpiTotal">0</div>
-        <div class="kpi-sub" id="kpiTurns">0 turns</div>
+      <div class="kpi-grid">
+        <div class="card">
+          <div class="card-label">Total Tokens Used</div>
+          <div class="kpi-value" id="kpiTotal">0</div>
+          <div class="kpi-sub" id="kpiTurns">0 turns</div>
+        </div>
+        <div class="card">
+          <div class="card-label">Prompt Cache Hit Rate</div>
+          <div class="kpi-value" style="color: var(--cyan);" id="kpiCache">0%</div>
+          <div class="kpi-sub" id="kpiCacheSub">Cache read vs total input</div>
+        </div>
+        <div class="card">
+          <div class="card-label">API-Equivalent Cost</div>
+          <div class="kpi-value" id="kpiCost">$0.00</div>
+          <div class="kpi-sub" id="kpiCostSub">Weighted by model rates</div>
+        </div>
+        <div class="card">
+          <div class="card-label">Tokens Saved by claude-turbo</div>
+          <div class="kpi-value" style="color: var(--violet);" id="kpiSaved">0</div>
+          <div class="kpi-sub" id="kpiSavedSub">Est. $0.00 saved</div>
+        </div>
       </div>
-      <div class="card">
-        <div class="card-label">Prompt Cache Hit Rate</div>
-        <div class="kpi-value" style="color: var(--cyan);" id="kpiCache">0%</div>
-        <div class="kpi-sub" id="kpiCacheSub">Cache read vs total input</div>
-      </div>
-      <div class="card">
-        <div class="card-label">API-Equivalent Cost</div>
-        <div class="kpi-value" id="kpiCost">$0.00</div>
-        <div class="kpi-sub" id="kpiCostSub">Weighted by model rates</div>
-      </div>
-      <div class="card">
-        <div class="card-label">Tokens Saved by claude-turbo</div>
-        <div class="kpi-value" style="color: var(--violet);" id="kpiSaved">0</div>
-        <div class="kpi-sub" id="kpiSavedSub">Est. $0.00 saved</div>
-      </div>
-    </div>
 
-    <!-- CHARTS ROW -->
-    <div class="section-header">
-      <span class="section-title">Trends &amp; Breakdown</span>
-    </div>
+      <!-- CHARTS + MODEL/PROJECT BREAKDOWN -->
+      <div class="section-header">
+        <span class="section-title">Trends, Model Mix &amp; Top Projects</span>
+      </div>
 
-    <div class="viz-grid">
-      <div class="card">
-        <div class="card-top">
-          <span class="card-label">14-Day Daily Token Usage</span>
-          <div class="legend">
-            <span class="legend-item"><span class="swatch" style="background:#06b6d4"></span>Cache Read</span>
-            <span class="legend-item"><span class="swatch" style="background:#8b5cf6"></span>Cache Write</span>
-            <span class="legend-item"><span class="swatch" style="background:#3b82f6"></span>Input</span>
-            <span class="legend-item"><span class="swatch" style="background:#f59e0b"></span>Output</span>
+      <div class="viz-grid">
+        <div class="card">
+          <div class="card-top">
+            <span class="card-label">14-Day Daily Token Usage</span>
+            <div class="legend">
+              <span class="legend-item"><span class="swatch" style="background:#06b6d4"></span>Cache Read</span>
+              <span class="legend-item"><span class="swatch" style="background:#8b5cf6"></span>Cache Write</span>
+              <span class="legend-item"><span class="swatch" style="background:#3b82f6"></span>Input</span>
+              <span class="legend-item"><span class="swatch" style="background:#f59e0b"></span>Output</span>
+            </div>
+          </div>
+          <div class="chart-box" id="chartBox">
+            <div class="chart-tooltip" id="chartTooltip"></div>
+            <svg id="dailyChart" width="100%" height="220"></svg>
           </div>
         </div>
-        <div class="chart-box" id="chartBox">
-          <div class="chart-tooltip" id="chartTooltip"></div>
-          <svg id="dailyChart" width="100%" height="220"></svg>
+
+        <div class="card">
+          <div class="card-top">
+            <span class="card-label">Composition, Models &amp; Top Token Hogs</span>
+            <div class="tabs" id="mixTabs">
+              <button class="tab-btn active" data-mix="models" data-tip-title="Model Breakdown" data-tip="30-day token share across Sonnet, Haiku, and Opus.">Models</button>
+              <button class="tab-btn" data-mix="projects" data-tip-title="Top Token-Hog Projects" data-tip="See which repositories consume the most tokens and their prompt cache efficiency.">Projects</button>
+            </div>
+          </div>
+
+          <div class="stack-bar" id="compBar"></div>
+          <div class="legend" id="compLegend" style="margin-bottom: 14px;"></div>
+
+          <div id="modelList"></div>
+          <div id="projectList" style="display:none;"></div>
         </div>
-      </div>
-
-      <div class="card">
-        <div class="card-top">
-          <span class="card-label">Token Composition &amp; Model Mix</span>
-          <span class="badge cyan" id="compWindowLabel">Today</span>
-        </div>
-
-        <div class="stack-bar" id="compBar"></div>
-        <div class="legend" id="compLegend" style="margin-bottom: 18px;"></div>
-
-        <div class="card-label" style="margin-bottom: 10px;">30-Day Model Usage</div>
-        <div id="modelList"></div>
       </div>
     </div>
 
-    <!-- BOTTOM ROW: SESSIONS + OPTIMIZER CONTROLS -->
-    <div class="bottom-grid">
-      <div class="card">
+    <!-- BOTTOM ROW: SESSIONS + GRANULAR OPTIMIZER CONTROLS -->
+    <div class="bottom-grid" id="bottomGrid">
+      <div class="card" id="sessionsCard">
         <div class="card-top">
           <span class="card-label">Recent Claude Code Sessions</span>
-          <span class="badge" id="sessionsCount">0 sessions</span>
+          <div style="display:flex;align-items:center;gap:8px;">
+            <input type="text" id="sessionFilter" class="search-input" placeholder="Filter project or model…" data-tip-title="Filter Sessions" data-tip="Type a project name or model (e.g. Haiku, Sonnet) to filter recent sessions instantly." />
+            <span class="badge" id="sessionsCount">0 sessions</span>
+          </div>
         </div>
         <div style="overflow-x: auto;">
           <table>
@@ -824,36 +705,61 @@
         </div>
       </div>
 
-      <div class="card">
+      <div class="card" id="controlsCard">
         <div class="card-top">
           <span class="card-label">claude-turbo Optimizers &amp; Live Savings</span>
-          <button id="resetMetricsBtn" type="button" style="padding: 3px 9px; font-size: 11px;" data-tip-title="Reset Savings Log" data-tip="Clears claude-turbo's tokens-saved counter and event history back to zero. Does not delete your Claude Code transcripts.">Reset Log</button>
+          <button id="resetMetricsBtn" type="button" style="padding: 3px 9px; font-size: 11px;" data-tip-title="Reset Savings Log" data-tip="Clears claude-turbo's tokens-saved counter and event feed. Does not touch Claude transcripts.">Reset Log</button>
         </div>
 
-        <div class="toggle-list">
-          <div class="toggle-row" data-tip-title="Large-File Read Guard" data-tip="Blocks accidental reads of lockfiles/minified/build junk and converts unbounded >400-line Reads into a compact header + full structural symbol outline.">
-            <div><strong>Large-File Read Guard</strong><small>Auto-outline huge files &amp; block lockfiles</small></div>
+        <div class="toggle-grid">
+          <div class="toggle-row" data-tip-title="Large-File Read Guard" data-tip="Blocks lockfiles/minified/build junk and converts unbounded >400-line Reads into a preview + structural symbol outline.">
+            <div><strong>Read Guard</strong><small>Auto-outline huge files</small></div>
             <label class="switch"><input type="checkbox" id="togRead" /><span class="slider"></span></label>
           </div>
-          <div class="toggle-row" data-tip-title="Bash Output Compression" data-tip="Compresses noisy passing tests, ANSI/progress bars, linter spam, and lockfile diffs on common commands while preserving exact exit codes and failures.">
-            <div><strong>Bash Output Compression</strong><small>Compress tests, diffs, lint &amp; progress spam</small></div>
+          <div class="toggle-row" data-tip-title="Duplicate-Read Guard (v1.1)" data-tip="Detects when Claude re-reads the exact same unchanged file in one session and replaces the duplicate dump with a compact outline.">
+            <div><strong>Duplicate Guard</strong><small>Stop re-reading unchanged files</small></div>
+            <label class="switch"><input type="checkbox" id="togDupRead" /><span class="slider"></span></label>
+          </div>
+          <div class="toggle-row" data-tip-title="Unbounded Grep Guard (v1.1)" data-tip="Auto-injects head_limit=50 on unbounded Grep calls so giant regex matches never flood your context window.">
+            <div><strong>Grep Guard</strong><small>Cap unbounded Grep dumps</small></div>
+            <label class="switch"><input type="checkbox" id="togGrep" /><span class="slider"></span></label>
+          </div>
+          <div class="toggle-row" data-tip-title="Bash Output Compression" data-tip="Compresses tests, diffs, linters, package installs, Docker builds, and `cd &&` commands while keeping failures & exit codes.">
+            <div><strong>Bash Compress</strong><small>Tests, diffs, installs, lint</small></div>
             <label class="switch"><input type="checkbox" id="togBash" /><span class="slider"></span></label>
           </div>
-          <div class="toggle-row" data-tip-title="Context Bloat Monitor" data-tip="Silently watches session tool output growth and emits a single non-nagging /compact nudge when context crosses clean token milestones.">
-            <div><strong>Context Bloat Monitor</strong><small>Nudge /compact at clean token milestones</small></div>
+          <div class="toggle-row" data-tip-title="Context Bloat Monitor" data-tip="Watches cumulative tool output tokens and nudges compaction once at clean context milestones.">
+            <div><strong>Context Monitor</strong><small>Milestone compaction nudges</small></div>
             <label class="switch"><input type="checkbox" id="togMonitor" /><span class="slider"></span></label>
           </div>
-          <div class="toggle-row" data-tip-title="Session Auto-Orientation" data-tip="Injects a tiny ~100-token git branch, tech stack, and package scripts header at session startup so Claude skips repetitive discovery tool calls.">
-            <div><strong>Session Auto-Orientation</strong><small>Inject branch, stack &amp; scripts on start</small></div>
+          <div class="toggle-row" data-tip-title="Session Auto-Orientation" data-tip="Injects a ~100-token branch, stack, scripts, and handoff-freshness snapshot at session start.">
+            <div><strong>Auto-Orient</strong><small>Branch, stack &amp; handoff check</small></div>
             <label class="switch"><input type="checkbox" id="togOrient" /><span class="slider"></span></label>
-          </div>
-          <div class="toggle-row" data-tip-title="Auto Smart Workflows" data-tip="Automatically triggers /plan-first on multi-file tasks, /smart-debug on bugs or failure loops, /audit-diff after multi-file edits, and /handoff at high context (always asking you before /clear).">
-            <div><strong>Auto Smart Workflows</strong><small>Auto plan, debug, audit &amp; handoff (asks before /clear)</small></div>
-            <label class="switch"><input type="checkbox" id="togAuto" /><span class="slider"></span></label>
           </div>
         </div>
 
-        <div class="card-label" style="margin-bottom: 8px;">Recent Token Savings</div>
+        <div class="auto-box">
+          <div class="auto-head" data-tip-title="Auto Smart Workflows" data-tip="Master toggle for proactive workflow routing. Configure each individual workflow and threshold below.">
+            <div><strong style="font-size:12px;">Auto Smart Workflows</strong><small style="display:block;font-size:10.5px;color:var(--muted);">Proactive engineering guardrails · always asks before /clear</small></div>
+            <label class="switch"><input type="checkbox" id="togAuto" /><span class="slider"></span></label>
+          </div>
+          <div class="auto-chips">
+            <label class="rule-pill on" id="pillPlan" data-tip-title="Auto /plan-first" data-tip="Plans multi-file (>2) features & refactors using code-lens & impact_map before editing."><input type="checkbox" id="chkPlan" />✓ /plan-first</label>
+            <label class="rule-pill on" id="pillDebug" data-tip-title="Auto /smart-debug" data-tip="Triggers root-cause debugging on bug prompts or 2 consecutive failed Bash runs."><input type="checkbox" id="chkDebug" />✓ /smart-debug</label>
+            <label class="rule-pill on" id="pillAudit" data-tip-title="Auto /audit-diff" data-tip="Runs an isolated forked diff review once N files have been edited."><input type="checkbox" id="chkAudit" />✓ /audit-diff</label>
+            <label class="rule-pill on" id="pillHandoff" data-tip-title="Auto /handoff (asks before /clear)" data-tip="Saves .claude-turbo-handoff.md at the configured context % and always asks before /clear."><input type="checkbox" id="chkHandoff" />✓ /handoff</label>
+          </div>
+          <div class="thresh-row">
+            <label data-tip-title="Handoff Context Threshold" data-tip="Context window % at which Auto /handoff triggers (asks before /clear).">
+              Handoff at <input type="number" id="inHandoffPct" class="thresh-input" min="30" max="90" step="5" value="60" />%
+            </label>
+            <label data-tip-title="Auto-Audit File Threshold" data-tip="Number of unique edited files in a session before Auto /audit-diff triggers.">
+              Audit after <input type="number" id="inAuditFiles" class="thresh-input" min="1" max="20" step="1" value="3" /> files
+            </label>
+          </div>
+        </div>
+
+        <div class="card-label" style="margin-bottom: 7px;">Recent Token Savings</div>
         <div class="feed" id="savingsFeed"></div>
       </div>
     </div>
@@ -880,11 +786,13 @@
         <input type="number" id="inCtxWindow" min="32000" step="10000" />
       </div>
       <div class="modal-actions">
-        <button type="button" id="cancelBudgetBtn" data-tip-title="Cancel" data-tip="Close this dialog without modifying your saved quota limits.">Cancel</button>
-        <button type="button" class="primary" id="saveBudgetBtn" data-tip-title="Save Limits" data-tip="Save these token and monthly USD limits to ~/.claude-turbo/config.json and refresh all gauges immediately.">Save Limits</button>
+        <button type="button" id="cancelBudgetBtn" data-tip-title="Cancel (Esc)" data-tip="Close without modifying saved quota limits.">Cancel</button>
+        <button type="button" class="primary" id="saveBudgetBtn" data-tip-title="Save Custom Limits" data-tip="Save thresholds to ~/.claude-turbo/config.json and refresh all gauges immediately.">Save Limits</button>
       </div>
     </div>
   </div>
+
+  <div class="toast" id="toast"></div>
 
   <div class="hover-tip" id="hoverTip" role="tooltip">
     <div class="hover-tip-title" id="hoverTipTitle"></div>
@@ -892,16 +800,32 @@
   </div>
 
   <script>
-    const CIRC = 2 * Math.PI * 45;
+    const CIRC = 2 * Math.PI * 44;
     const IS_MCP_APP = window.parent && window.parent !== window;
     let state = {
       snapshot: null,
       activeWindow: "today",
+      activeView: "all",
+      activeMix: "models",
+      sessionQuery: "",
       demoMode: false,
-      timer: null,
+      sseConnected: false,
       mcpReady: false,
       hostCapabilities: {},
+      displayMode: "inline",
+      availableDisplayModes: [],
+      compactMode: false,
     };
+
+    // Toast notification
+    let toastTimer = null;
+    function showToast(msg) {
+      const el = document.getElementById("toast");
+      el.textContent = msg;
+      el.classList.add("show");
+      clearTimeout(toastTimer);
+      toastTimer = setTimeout(() => el.classList.remove("show"), 2000);
+    }
 
     // Dual-mode MCP App (SEP-1865 JSON-RPC 2.0 over postMessage) bridge
     const mcpPending = new Map();
@@ -935,18 +859,17 @@
 
     function reportSizeToHost() {
       if (!IS_MCP_APP || !state.mcpReady) return;
-      const height = Math.max(420, Math.ceil(document.documentElement.scrollHeight));
+      const height = Math.max(460, Math.ceil(document.documentElement.scrollHeight));
       const width = Math.ceil(document.documentElement.scrollWidth);
       mcpSendNotification("ui/notifications/size-changed", { width, height });
     }
 
     if (IS_MCP_APP) {
-      document.body.style.padding = "14px 16px 28px";
+      document.body.style.padding = "12px 14px 24px";
       window.addEventListener("message", (event) => {
         const msg = event.data;
         if (!msg || typeof msg !== "object" || msg.jsonrpc !== "2.0") return;
 
-        // Responses to our outbound requests
         if (msg.id !== undefined && msg.method === undefined) {
           const waiter = mcpPending.get(msg.id);
           if (waiter) {
@@ -957,16 +880,14 @@
           }
           return;
         }
-
-        // Incoming ping from host
         if (msg.id !== undefined && msg.method === "ping") {
           window.parent.postMessage({ jsonrpc: "2.0", id: msg.id, result: {} }, "*");
           return;
         }
-
-        // Host notifications
         if (msg.method === "ui/notifications/tool-input") {
           if (msg.params?.arguments?.demo) state.demoMode = true;
+        } else if (msg.method === "ui/notifications/host-context-changed") {
+          applyHostContext(msg.params || {});
         } else if (msg.method === "ui/notifications/tool-result") {
           const snap = msg.params?.structuredContent;
           if (snap && snap.activeContext) {
@@ -978,17 +899,50 @@
       });
     }
 
+    function applyHostContext(ctx) {
+      if (!ctx || typeof ctx !== "object") return;
+      if (Array.isArray(ctx.availableDisplayModes)) {
+        state.availableDisplayModes = ctx.availableDisplayModes;
+        document.getElementById("fullscreenBtn").style.display =
+          ctx.availableDisplayModes.includes("fullscreen") ? "inline-block" : "none";
+        document.getElementById("pipBtn").style.display =
+          ctx.availableDisplayModes.includes("pip") ? "inline-block" : "none";
+      }
+      if (ctx.displayMode) {
+        state.displayMode = ctx.displayMode;
+        document.getElementById("fullscreenBtn").textContent =
+          ctx.displayMode === "fullscreen" ? "Exit Fullscreen" : "Fullscreen";
+        document.getElementById("pipBtn").textContent =
+          ctx.displayMode === "pip" ? "Unpin PiP" : "Pin PiP";
+        // Automatically switch to compact Mini-HUD when floating in PiP
+        if (ctx.displayMode === "pip") setCompactMode(true);
+        else if (ctx.displayMode === "fullscreen") setCompactMode(false);
+      }
+    }
+
+    function setCompactMode(on) {
+      state.compactMode = Boolean(on);
+      document.body.classList.toggle("compact-mode", state.compactMode);
+      requestAnimationFrame(reportSizeToHost);
+    }
+
+    async function requestHostDisplayMode(mode) {
+      if (!IS_MCP_APP || !state.mcpReady) return;
+      try {
+        const res = await mcpSendRequest("ui/request-display-mode", { mode });
+        if (res && res.mode) applyHostContext({ displayMode: res.mode });
+      } catch {
+        showToast("Display mode not supported by host");
+      }
+    }
+
     function fmtTok(n) {
       n = Number(n) || 0;
       if (n >= 1_000_000) return (n / 1_000_000).toFixed(2) + "M";
       if (n >= 1_000) return (n / 1_000).toFixed(1) + "k";
       return String(Math.round(n));
     }
-
-    function fmtUsd(n) {
-      return "$" + (Number(n) || 0).toFixed(2);
-    }
-
+    function fmtUsd(n) { return "$" + (Number(n) || 0).toFixed(2); }
     function fmtCountdown(ms) {
       if (!ms) return "No active window";
       const diff = ms - Date.now();
@@ -997,20 +951,15 @@
       const secs = Math.floor((diff % 60_000) / 1000);
       const hrs = Math.floor(totalMins / 60);
       const mins = totalMins % 60;
-      if (hrs >= 24) {
-        const days = Math.floor(hrs / 24);
-        return `Resets in ${days}d ${hrs % 24}h`;
-      }
+      if (hrs >= 24) return `Resets in ${Math.floor(hrs / 24)}d ${hrs % 24}h`;
       if (hrs > 0) return `Resets in ${hrs}h ${mins}m`;
       return `Resets in ${mins}m ${secs}s`;
     }
-
     function usageColor(usedPct) {
       if (usedPct >= 75) return "#ef4444";
       if (usedPct >= 50) return "#f59e0b";
       return "#10b981";
     }
-
     function setRing(elId, remainingPct, usedPct) {
       const el = document.getElementById(elId);
       const clamped = Math.max(0, Math.min(100, Number(remainingPct) || 0));
@@ -1018,24 +967,47 @@
       el.style.strokeDashoffset = (CIRC * (1 - clamped / 100)).toFixed(2);
       el.style.stroke = usageColor(usedPct);
     }
-
     function esc(s) {
       return String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
     }
 
+    function setRulePill(pillId, chkId, on, text) {
+      const pill = document.getElementById(pillId);
+      const chk = document.getElementById(chkId);
+      chk.checked = on;
+      pill.classList.toggle("on", on);
+      pill.lastChild.textContent = (on ? "✓ " : "○ ") + text;
+    }
+
+    function applyViewMode() {
+      const v = state.activeView;
+      document.getElementById("analyticsSection").classList.toggle("hidden-section", v === "controls" || v === "sessions");
+      const sc = document.getElementById("sessionsCard");
+      const cc = document.getElementById("controlsCard");
+      const bg = document.getElementById("bottomGrid");
+      sc.classList.toggle("hidden-section", v === "analytics" || v === "controls");
+      cc.classList.toggle("hidden-section", v === "analytics" || v === "sessions");
+      bg.style.gridTemplateColumns = v === "controls" || v === "sessions" ? "1fr" : "";
+      if (state.snapshot && v !== "controls" && v !== "sessions") {
+        requestAnimationFrame(() => renderDailyChart(state.snapshot.dailySeries || []));
+      }
+      requestAnimationFrame(reportSizeToHost);
+    }
+
     function renderSnapshot(snap) {
       state.snapshot = snap;
+      document.getElementById("emptyBanner").classList.toggle("show", !snap.hasRealData && !state.demoMode);
 
-      // Empty banner
-      const banner = document.getElementById("emptyBanner");
-      banner.classList.toggle("show", !snap.hasRealData && !state.demoMode);
-
-      // Header badges
       document.getElementById("liveDot").className = "dot" + (state.demoMode ? " demo" : "");
-      document.getElementById("liveText").textContent = state.demoMode ? "Demo Preview" : "Live";
+      document.getElementById("liveText").textContent = state.demoMode
+        ? "Demo Preview"
+        : IS_MCP_APP
+          ? "In Claude"
+          : state.sseConnected
+            ? "Live · SSE"
+            : "Live";
       document.getElementById("demoBtn").classList.toggle("active", state.demoMode);
-      document.getElementById("lastUpdatedBadge").textContent =
-        "Updated " + new Date(snap.generatedAt).toLocaleTimeString();
+      document.getElementById("lastUpdatedBadge").textContent = "Updated " + new Date(snap.generatedAt).toLocaleTimeString();
 
       if (snap.budget?.plan) {
         document.getElementById("planSelect").value = snap.budget.plan;
@@ -1043,41 +1015,53 @@
         document.getElementById("planBadge").textContent = badgeLabels[snap.budget.plan] || snap.budget.plan;
       }
 
+      // Smart Insights
+      const insRow = document.getElementById("insightsRow");
+      const insights = snap.insights || [];
+      if (insights.length > 0) {
+        insRow.style.display = "grid";
+        insRow.innerHTML = insights
+          .map(
+            (ins) => `
+              <div class="insight-chip ${esc(ins.level)}" data-tip-title="${esc(ins.title)}" data-tip="${esc(ins.detail)}">
+                <span class="insight-dot"></span>
+                <div style="min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">
+                  <span class="insight-title">${esc(ins.title)}</span>
+                  <span class="insight-sub">— ${esc(ins.detail)}</span>
+                </div>
+              </div>`
+          )
+          .join("");
+      } else {
+        insRow.style.display = "none";
+      }
+
       // 1. Active Context Window Left
       const ctx = snap.activeContext;
       setRing("ctxRing", ctx.remainingPercent, ctx.usedPercent);
       document.getElementById("ctxRemPct").textContent = `${Math.round(ctx.remainingPercent)}%`;
       document.getElementById("ctxRemTokens").textContent = `${fmtTok(ctx.remainingTokens)} left`;
-      document.getElementById("ctxUsedLine").innerHTML =
-        `Used: <strong>${fmtTok(ctx.usedTokens)}</strong> / ${fmtTok(ctx.windowSize)} tokens`;
-      document.getElementById("ctxModelLine").innerHTML =
-        `Model: <strong>${esc(ctx.model)}</strong>${ctx.workspace ? " · " + esc(ctx.workspace) : ""}`;
-      document.getElementById("ctxSourceLine").innerHTML =
-        `Source: <strong>${ctx.source === "statusLine-live" ? "Live HUD" : ctx.source === "transcript-latest" ? "Latest Transcript" : "Idle"}</strong>`;
+      document.getElementById("ctxUsedLine").innerHTML = `Used: <strong>${fmtTok(ctx.usedTokens)}</strong> / ${fmtTok(ctx.windowSize)} tokens`;
+      document.getElementById("ctxModelLine").innerHTML = `Model: <strong>${esc(ctx.model)}</strong>${ctx.workspace ? " · " + esc(ctx.workspace) : ""}`;
+      document.getElementById("ctxSourceLine").innerHTML = `Source: <strong>${ctx.source === "statusLine-live" ? "Live HUD" : ctx.source === "transcript-latest" ? "Latest Transcript" : "Idle"}</strong>`;
 
       const ctxBadge = document.getElementById("ctxHealthBadge");
-      if (ctx.usedPercent >= 75) {
-        ctxBadge.className = "badge red";
-        ctxBadge.textContent = "Run /compact now";
-      } else if (ctx.usedPercent >= 50) {
-        ctxBadge.className = "badge amber";
-        ctxBadge.textContent = "Compact soon";
-      } else {
-        ctxBadge.className = "badge green";
-        ctxBadge.textContent = "Healthy";
-      }
+      if (ctx.usedPercent >= 75) { ctxBadge.className = "badge red"; ctxBadge.textContent = "Run /handoff now"; }
+      else if (ctx.usedPercent >= 50) { ctxBadge.className = "badge amber"; ctxBadge.textContent = "Compact soon"; }
+      else { ctxBadge.className = "badge green"; ctxBadge.textContent = "Healthy"; }
 
-      // 2. 5-Hour Rolling Quota Left
+      // 2. 5-Hour Quota + Burn Rate
       const q5 = snap.quotas.fiveHour;
       setRing("q5Ring", q5.remainingPercent, q5.usedPercent);
       document.getElementById("q5RemPct").textContent = `${Math.round(q5.remainingPercent)}%`;
       document.getElementById("q5RemTokens").textContent = `${fmtTok(q5.remainingTokensEst)} left`;
-      document.getElementById("q5UsedLine").innerHTML =
-        `Used: <strong>${fmtTok(q5.usedTokens)}</strong> / ${fmtTok(q5.limitTokens)}`;
-      document.getElementById("q5ResetLine").innerHTML =
-        `Window: <strong id="q5CountdownVal">${fmtCountdown(q5.resetsAtMs)}</strong>`;
-      document.getElementById("q5TurnsLine").innerHTML =
-        `Turns in 5h: <strong>${snap.windows.fiveHour.turns}</strong>`;
+      document.getElementById("q5UsedLine").innerHTML = `Used: <strong>${fmtTok(q5.usedTokens)}</strong> / ${fmtTok(q5.limitTokens)} · ${snap.windows.fiveHour.turns} turns`;
+      document.getElementById("q5ResetLine").innerHTML = `Window: <strong id="q5CountdownVal">${fmtCountdown(q5.resetsAtMs)}</strong>`;
+
+      const br = snap.burnRate || { status: "idle", tokensPerHour: 0, message: "Idle" };
+      const paceEl = document.getElementById("q5PaceLine");
+      paceEl.className = "pace-line " + (br.status || "idle");
+      paceEl.textContent = br.tokensPerHour > 0 ? `${fmtTok(br.tokensPerHour)}/hr · ${br.message}` : br.message;
 
       const q5Badge = document.getElementById("q5SourceBadge");
       q5Badge.className = q5.source === "claude-live" ? "badge green" : "badge cyan";
@@ -1100,35 +1084,23 @@
       document.getElementById("budgetUsedText").textContent = `${fmtUsd(mb.usedUsd)} API-equiv used`;
       document.getElementById("budgetLimitText").textContent = `Limit ${fmtUsd(mb.limitUsd)}`;
 
-      // KPIs for selected timeframe
       renderWindowKpis(snap);
-
-      // 14-day SVG chart
       renderDailyChart(snap.dailySeries || []);
-
-      // Models
       renderModels(snap.modelBreakdown || []);
-
-      // Recent sessions
+      renderTopProjects(snap.topProjects || []);
       renderSessions(snap.recentSessions || []);
-
-      // Settings toggles & savings feed
-      const cfg = snap.config || {};
-      document.getElementById("togRead").checked = cfg.readGuard?.enabled !== false;
-      document.getElementById("togBash").checked = cfg.bashCompression?.enabled !== false;
-      document.getElementById("togMonitor").checked = cfg.contextMonitor?.enabled !== false;
-      document.getElementById("togOrient").checked = cfg.sessionOrient?.enabled !== false;
-      document.getElementById("togAuto").checked = cfg.autoWorkflows?.enabled !== false;
-
+      renderControls(snap.config || {});
       renderSavingsFeed(snap.savings);
+
+      // Keep Compact Mini-HUD synced
+      document.getElementById("miniCtx").textContent = `${Math.round(ctx.remainingPercent)}% (${fmtTok(ctx.remainingTokens)} left)`;
+      document.getElementById("mini5h").textContent = `${Math.round(q5.remainingPercent)}% left`;
+      document.getElementById("mini7d").textContent = `${Math.round(q7.remainingPercent)}% left`;
+      document.getElementById("miniSaved").textContent = fmtTok(snap.savings?.totalSavedTokens || 0);
     }
 
     function renderWindowKpis(snap) {
-      const winKey = state.activeWindow;
-      const labels = { fiveHour: "5 Hours", today: "Today", sevenDay: "7 Days", thirtyDay: "30 Days", allTime: "All Time" };
-      const w = snap.windows[winKey] || snap.windows.today;
-
-      document.getElementById("compWindowLabel").textContent = labels[winKey] || winKey;
+      const w = snap.windows[state.activeWindow] || snap.windows.today;
       document.getElementById("kpiTotal").textContent = fmtTok(w.totalTokens);
       document.getElementById("kpiTurns").textContent = `${w.turns} turn(s) · ${fmtTok(w.outputTokens)} output`;
       document.getElementById("kpiCache").textContent = `${w.cacheHitRate}%`;
@@ -1140,11 +1112,10 @@
       document.getElementById("kpiSaved").textContent = fmtTok(sav.totalSavedTokens);
       document.getElementById("kpiSavedSub").textContent = `Est. ${fmtUsd(sav.estimatedUsdSaved)} saved across all sessions`;
 
-      // Token composition bar
       const total = Math.max(1, w.totalTokens);
       const segments = [
-        { label: "Cache Read", val: w.cacheRead, color: "#06b6d4" },
-        { label: "Cache Write", val: w.cacheWrite, color: "#8b5cf6" },
+        { label: "Cache Rd", val: w.cacheRead, color: "#06b6d4" },
+        { label: "Cache Wr", val: w.cacheWrite, color: "#8b5cf6" },
         { label: "Input", val: w.inputTokens, color: "#3b82f6" },
         { label: "Output", val: w.outputTokens, color: "#f59e0b" },
       ];
@@ -1165,12 +1136,10 @@
       const plotW = Math.max(100, width - padL - padR);
       const plotH = height - padT - padB;
       const maxVal = Math.max(1, ...series.map((d) => d.totalTokens));
-
       const barGap = 8;
       const barW = Math.max(8, (plotW - barGap * (series.length - 1)) / Math.max(1, series.length));
 
       let html = "";
-      // Horizontal grid lines
       for (let g = 0; g <= 3; g++) {
         const y = padT + (plotH * g) / 3;
         const val = maxVal * (1 - g / 3);
@@ -1181,10 +1150,10 @@
       series.forEach((d, i) => {
         const x = padL + i * (barW + barGap);
         const parts = [
-          { key: "cacheRead", val: d.cacheRead, color: "#06b6d4" },
-          { key: "cacheWrite", val: d.cacheWrite, color: "#8b5cf6" },
-          { key: "inputTokens", val: d.inputTokens, color: "#3b82f6" },
-          { key: "outputTokens", val: d.outputTokens, color: "#f59e0b" },
+          { val: d.cacheRead, color: "#06b6d4" },
+          { val: d.cacheWrite, color: "#8b5cf6" },
+          { val: d.inputTokens, color: "#3b82f6" },
+          { val: d.outputTokens, color: "#f59e0b" },
         ];
         let yCursor = padT + plotH;
         parts.forEach((p) => {
@@ -1208,7 +1177,7 @@
           const d = series[Number(el.dataset.idx)];
           const rect = document.getElementById("chartBox").getBoundingClientRect();
           tip.style.display = "block";
-          tip.style.left = Math.min(rect.width - 190, Math.max(8, e.clientX - rect.left + 12)) + "px";
+          tip.style.left = Math.min(rect.width - 195, Math.max(8, e.clientX - rect.left + 12)) + "px";
           tip.style.top = Math.max(8, e.clientY - rect.top - 75) + "px";
           tip.innerHTML =
             `<div><strong>${d.date}</strong> (${d.turns} turns)</div>` +
@@ -1217,9 +1186,7 @@
             `<div style="color:#c4b5fd">Cache Wr: ${fmtTok(d.cacheWrite)}</div>` +
             `<div style="color:#93c5fd">Input: ${fmtTok(d.inputTokens)} · Out: ${fmtTok(d.outputTokens)}</div>`;
         });
-        el.addEventListener("mouseleave", () => {
-          tip.style.display = "none";
-        });
+        el.addEventListener("mouseleave", () => { tip.style.display = "none"; });
       });
     }
 
@@ -1234,61 +1201,107 @@
       box.innerHTML = models
         .map((m) => {
           const pct = Math.round((m.totalTokens / total) * 100);
-          const color = colors[m.model] || "#8b5cf6";
           return `
-            <div class="meter-block" style="margin-bottom:10px;">
+            <div class="meter-block" style="margin-bottom:9px;">
               <div class="meter-head">
                 <span><strong>${esc(m.model)}</strong> · ${m.turns} turns</span>
                 <span class="val">${fmtTok(m.totalTokens)} (${pct}%) · ${fmtUsd(m.costUsd)}</span>
               </div>
-              <div class="meter-track"><div class="meter-fill" style="width:${pct}%;background:${color};"></div></div>
-            </div>
-          `;
+              <div class="meter-track"><div class="meter-fill" style="width:${pct}%;background:${colors[m.model] || "#8b5cf6"};"></div></div>
+            </div>`;
+        })
+        .join("");
+    }
+
+    function renderTopProjects(projects) {
+      const box = document.getElementById("projectList");
+      if (!projects.length) {
+        box.innerHTML = `<div class="empty-msg">No project breakdown recorded yet.</div>`;
+        return;
+      }
+      const maxTok = Math.max(1, projects[0].totalTokens);
+      box.innerHTML = projects
+        .slice(0, 5)
+        .map((p) => {
+          const pct = Math.round((p.totalTokens / maxTok) * 100);
+          return `
+            <div class="meter-block" style="margin-bottom:9px;">
+              <div class="meter-head">
+                <span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap;"><strong>${esc(p.project)}</strong> · ${p.cacheHitRate}% cache</span>
+                <span class="val">${fmtTok(p.totalTokens)} · ${fmtUsd(p.costUsd)}</span>
+              </div>
+              <div class="meter-track"><div class="meter-fill" style="width:${pct}%;background:#8b5cf6;"></div></div>
+            </div>`;
         })
         .join("");
     }
 
     function renderSessions(sessions) {
-      document.getElementById("sessionsCount").textContent = `${sessions.length} session(s)`;
+      const q = state.sessionQuery.trim().toLowerCase();
+      const filtered = q
+        ? sessions.filter((s) => s.project.toLowerCase().includes(q) || s.modelFamily.toLowerCase().includes(q))
+        : sessions;
+      document.getElementById("sessionsCount").textContent = `${filtered.length} session(s)`;
       const tbody = document.getElementById("sessionsBody");
-      if (!sessions.length) {
-        tbody.innerHTML = `<tr><td colspan="6" class="empty-msg">No sessions detected yet.</td></tr>`;
+      if (!filtered.length) {
+        tbody.innerHTML = `<tr><td colspan="6" class="empty-msg">${q ? "No matching sessions." : "No sessions detected yet."}</td></tr>`;
         return;
       }
-      tbody.innerHTML = sessions
+      tbody.innerHTML = filtered
         .map((s) => {
-          const badgeCls = s.modelFamily === "Haiku" ? "green" : s.modelFamily === "Opus" ? "red" : "cyan";
+          const cls = s.modelFamily === "Haiku" ? "green" : s.modelFamily === "Opus" ? "red" : "cyan";
           return `
             <tr>
               <td class="text-col">${esc(s.project)}</td>
-              <td><span class="badge ${badgeCls}">${esc(s.modelFamily)}</span></td>
+              <td><span class="badge ${cls}">${esc(s.modelFamily)}</span></td>
               <td>${s.turns}</td>
               <td>${fmtTok(s.totalTokens)}</td>
               <td>${s.cacheHitRate}%</td>
               <td>${fmtUsd(s.costUsd)}</td>
-            </tr>
-          `;
+            </tr>`;
         })
         .join("");
+    }
+
+    function renderControls(cfg) {
+      document.getElementById("togRead").checked = cfg.readGuard?.enabled !== false;
+      document.getElementById("togDupRead").checked = cfg.duplicateReadGuard?.enabled !== false;
+      document.getElementById("togGrep").checked = cfg.grepGuard?.enabled !== false;
+      document.getElementById("togBash").checked = cfg.bashCompression?.enabled !== false;
+      document.getElementById("togMonitor").checked = cfg.contextMonitor?.enabled !== false;
+      document.getElementById("togOrient").checked = cfg.sessionOrient?.enabled !== false;
+
+      const auto = cfg.autoWorkflows || {};
+      document.getElementById("togAuto").checked = auto.enabled !== false;
+      setRulePill("pillPlan", "chkPlan", auto.autoPlanFirst !== false, "/plan-first");
+      setRulePill("pillDebug", "chkDebug", auto.autoSmartDebug !== false, "/smart-debug");
+      setRulePill("pillAudit", "chkAudit", auto.autoAuditDiff !== false, "/audit-diff");
+      setRulePill("pillHandoff", "chkHandoff", auto.autoHandoff !== false, "/handoff");
+
+      if (document.activeElement !== document.getElementById("inHandoffPct")) {
+        document.getElementById("inHandoffPct").value = auto.handoffContextPercent ?? 60;
+      }
+      if (document.activeElement !== document.getElementById("inAuditFiles")) {
+        document.getElementById("inAuditFiles").value = auto.auditAfterFiles ?? 3;
+      }
     }
 
     function renderSavingsFeed(savings) {
       const feed = document.getElementById("savingsFeed");
       const events = savings?.recentEvents || [];
       if (!events.length) {
-        feed.innerHTML = `<div class="empty-msg">Savings events appear here once claude-turbo intercepts noisy reads, commands, or MCP outlines.</div>`;
+        feed.innerHTML = `<div class="empty-msg">Savings events appear here once claude-turbo intercepts reads, greps, commands, or MCP outlines.</div>`;
         return;
       }
       feed.innerHTML = events
         .slice(0, 10)
         .map((ev) => {
-          const detail = ev.file || ev.command || ev.kind;
+          const detail = ev.file || ev.command || ev.pattern || ev.kind;
           return `
             <div class="feed-item">
               <span class="feed-label"><strong>${esc(ev.kind)}</strong> · ${esc(detail)}</span>
               <span class="feed-saved">+${fmtTok(ev.savedTokens)} saved</span>
-            </div>
-          `;
+            </div>`;
         })
         .join("");
     }
@@ -1300,8 +1313,7 @@
           if (!state.mcpReady) return;
           snap = await mcpCallTool("turbo_get_snapshot", { demo: state.demoMode });
         } else {
-          const endpoint = state.demoMode ? "/api/demo" : "/api/snapshot";
-          const res = await fetch(endpoint);
+          const res = await fetch(state.demoMode ? "/api/demo" : "/api/snapshot");
           snap = await res.json();
         }
         if (snap && snap.activeContext) {
@@ -1314,159 +1326,212 @@
     }
 
     async function postBudgetUpdate(payload) {
-      if (IS_MCP_APP) {
-        return await mcpCallTool("turbo_update_budget", payload);
-      }
+      if (IS_MCP_APP) return await mcpCallTool("turbo_update_budget", payload);
       const res = await fetch("/api/budget", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(payload),
+        method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(payload),
       });
       return await res.json();
     }
 
     async function postSettingsUpdate(payload) {
-      if (IS_MCP_APP) {
-        return await mcpCallTool("turbo_update_settings", payload);
-      }
+      if (IS_MCP_APP) return await mcpCallTool("turbo_update_settings", payload);
       const res = await fetch("/api/settings", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(payload),
+        method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(payload),
       });
       return await res.json();
     }
 
     async function postResetMetrics() {
-      if (IS_MCP_APP) {
-        return await mcpCallTool("turbo_reset_metrics", {});
-      }
+      if (IS_MCP_APP) return await mcpCallTool("turbo_reset_metrics", {});
       const res = await fetch("/api/metrics/reset", { method: "POST" });
       return await res.json();
     }
 
-    // Event bindings
+    async function copyText(str) {
+      try {
+        if (navigator.clipboard && navigator.clipboard.writeText) {
+          await navigator.clipboard.writeText(str);
+          return true;
+        }
+      } catch {}
+      try {
+        const ta = document.createElement("textarea");
+        ta.value = str; ta.style.position = "fixed"; ta.style.opacity = "0";
+        document.body.appendChild(ta); ta.select();
+        const ok = document.execCommand("copy");
+        ta.remove();
+        return ok;
+      } catch {
+        return false;
+      }
+    }
+
+    // Tabs & Filter Bindings
+    document.getElementById("viewTabs").addEventListener("click", (e) => {
+      const btn = e.target.closest(".tab-btn");
+      if (!btn) return;
+      document.querySelectorAll("#viewTabs .tab-btn").forEach((b) => b.classList.remove("active"));
+      btn.classList.add("active");
+      state.activeView = btn.dataset.view;
+      applyViewMode();
+    });
+
+    document.getElementById("mixTabs").addEventListener("click", (e) => {
+      const btn = e.target.closest(".tab-btn");
+      if (!btn) return;
+      document.querySelectorAll("#mixTabs .tab-btn").forEach((b) => b.classList.remove("active"));
+      btn.classList.add("active");
+      state.activeMix = btn.dataset.mix;
+      document.getElementById("modelList").style.display = state.activeMix === "models" ? "block" : "none";
+      document.getElementById("projectList").style.display = state.activeMix === "projects" ? "block" : "none";
+    });
+
     document.getElementById("windowTabs").addEventListener("click", (e) => {
       const btn = e.target.closest(".tab-btn");
       if (!btn) return;
-      document.querySelectorAll(".tab-btn").forEach((b) => b.classList.remove("active"));
+      document.querySelectorAll("#windowTabs .tab-btn").forEach((b) => b.classList.remove("active"));
       btn.classList.add("active");
       state.activeWindow = btn.dataset.win;
       if (state.snapshot) renderWindowKpis(state.snapshot);
     });
 
+    document.getElementById("sessionFilter").addEventListener("input", (e) => {
+      state.sessionQuery = e.target.value;
+      if (state.snapshot) renderSessions(state.snapshot.recentSessions || []);
+    });
+
     document.getElementById("planSelect").addEventListener("change", async (e) => {
-      const plan = e.target.value;
-      const snap = await postBudgetUpdate({ plan });
+      const snap = await postBudgetUpdate({ plan: e.target.value });
+      showToast("Plan updated");
       if (!state.demoMode && snap?.activeContext) renderSnapshot(snap);
     });
 
-    document.getElementById("demoBtn").addEventListener("click", () => {
-      state.demoMode = !state.demoMode;
-      fetchData();
+    document.getElementById("demoBtn").addEventListener("click", () => { state.demoMode = !state.demoMode; fetchData(); });
+    document.getElementById("bannerDemoBtn").addEventListener("click", () => { state.demoMode = true; fetchData(); });
+    document.getElementById("refreshBtn").addEventListener("click", () => { fetchData(); showToast("Refreshed"); });
+    document.getElementById("compactBtn").addEventListener("click", () => setCompactMode(true));
+    document.getElementById("miniExpandBtn").addEventListener("click", () => {
+      setCompactMode(false);
+      if (state.displayMode === "pip") requestHostDisplayMode("inline");
+    });
+    document.getElementById("miniRefreshBtn").addEventListener("click", () => { fetchData(); showToast("Refreshed"); });
+    document.getElementById("fullscreenBtn").addEventListener("click", () =>
+      requestHostDisplayMode(state.displayMode === "fullscreen" ? "inline" : "fullscreen")
+    );
+    document.getElementById("pipBtn").addEventListener("click", () =>
+      requestHostDisplayMode(state.displayMode === "pip" ? "inline" : "pip")
+    );
+
+    document.getElementById("copySummaryBtn").addEventListener("click", async () => {
+      const s = state.snapshot;
+      if (!s) return;
+      const md = [
+        `### ⚡ claude-turbo v1.1 Usage Snapshot`,
+        `- **Active Context**: ${Math.round(s.activeContext.remainingPercent)}% free (${fmtTok(s.activeContext.remainingTokens)} left)`,
+        `- **5-Hour Quota**: ${Math.round(s.quotas.fiveHour.remainingPercent)}% left (${s.burnRate?.message || ""})`,
+        `- **Today**: ${fmtTok(s.windows.today.totalTokens)} tokens · **${s.windows.today.cacheHitRate}%** cache hit · ${fmtUsd(s.windows.today.costUsd)}`,
+        `- **Saved by claude-turbo**: **${fmtTok(s.savings.totalSavedTokens)} tokens** (~${fmtUsd(s.savings.estimatedUsdSaved)} saved)`,
+      ].join("\n");
+      const ok = await copyText(md);
+      showToast(ok ? "Sanitized markdown report copied!" : "Copy blocked in sandbox");
     });
 
-    document.getElementById("bannerDemoBtn").addEventListener("click", () => {
-      state.demoMode = true;
-      fetchData();
-    });
-
-    document.getElementById("refreshBtn").addEventListener("click", fetchData);
-
-    // Settings toggles
-    async function saveToggle(key, val) {
-      await postSettingsUpdate({ [key]: val });
-      fetchData();
+    // Optimizer & Auto-Workflow Toggles
+    async function saveToggle(patch, toastMsg = "Setting saved") {
+      const snap = await postSettingsUpdate(patch);
+      showToast(toastMsg);
+      if (!state.demoMode && snap?.activeContext) renderSnapshot(snap);
+      else if (state.demoMode && state.snapshot) {
+        state.snapshot.config = snap?.config || state.snapshot.config;
+        renderControls(state.snapshot.config);
+      }
     }
-    document.getElementById("togRead").addEventListener("change", (e) => saveToggle("readGuard", e.target.checked));
-    document.getElementById("togBash").addEventListener("change", (e) => saveToggle("bashCompression", e.target.checked));
-    document.getElementById("togMonitor").addEventListener("change", (e) => saveToggle("contextMonitor", e.target.checked));
-    document.getElementById("togOrient").addEventListener("change", (e) => saveToggle("sessionOrient", e.target.checked));
-    document.getElementById("togAuto").addEventListener("change", (e) => saveToggle("autoWorkflows", e.target.checked));
+
+    document.getElementById("togRead").addEventListener("change", (e) => saveToggle({ readGuard: e.target.checked }));
+    document.getElementById("togDupRead").addEventListener("change", (e) => saveToggle({ duplicateReadGuard: e.target.checked }));
+    document.getElementById("togGrep").addEventListener("change", (e) => saveToggle({ grepGuard: e.target.checked }));
+    document.getElementById("togBash").addEventListener("change", (e) => saveToggle({ bashCompression: e.target.checked }));
+    document.getElementById("togMonitor").addEventListener("change", (e) => saveToggle({ contextMonitor: e.target.checked }));
+    document.getElementById("togOrient").addEventListener("change", (e) => saveToggle({ sessionOrient: e.target.checked }));
+    document.getElementById("togAuto").addEventListener("change", (e) => saveToggle({ autoWorkflows: e.target.checked }));
+
+    document.getElementById("chkPlan").addEventListener("change", (e) => saveToggle({ autoPlanFirst: e.target.checked }));
+    document.getElementById("chkDebug").addEventListener("change", (e) => saveToggle({ autoSmartDebug: e.target.checked }));
+    document.getElementById("chkAudit").addEventListener("change", (e) => saveToggle({ autoAuditDiff: e.target.checked }));
+    document.getElementById("chkHandoff").addEventListener("change", (e) => saveToggle({ autoHandoff: e.target.checked }));
+
+    document.getElementById("inHandoffPct").addEventListener("change", (e) =>
+      saveToggle({ handoffContextPercent: Number(e.target.value) }, "Handoff threshold updated")
+    );
+    document.getElementById("inAuditFiles").addEventListener("change", (e) =>
+      saveToggle({ auditAfterFiles: Number(e.target.value) }, "Audit file threshold updated")
+    );
 
     document.getElementById("resetMetricsBtn").addEventListener("click", async () => {
       await postResetMetrics();
+      showToast("Savings log reset");
       fetchData();
     });
 
-    // Custom Budget Modal
+    // Custom Limits Modal
     const modal = document.getElementById("budgetModal");
-    document.getElementById("budgetBtn").addEventListener("click", () => {
+    function openBudgetModal() {
       const b = state.snapshot?.budget || {};
       document.getElementById("inFiveHour").value = b.fiveHourTokens || 2500000;
       document.getElementById("inSevenDay").value = b.sevenDayTokens || 25000000;
       document.getElementById("inMonthlyUsd").value = b.monthlyUsdBudget || 20;
       document.getElementById("inCtxWindow").value = b.contextWindow || 200000;
       modal.classList.add("open");
-    });
+    }
+    document.getElementById("budgetBtn").addEventListener("click", openBudgetModal);
     document.getElementById("cancelBudgetBtn").addEventListener("click", () => modal.classList.remove("open"));
     document.getElementById("saveBudgetBtn").addEventListener("click", async () => {
-      const payload = {
+      const snap = await postBudgetUpdate({
         plan: document.getElementById("planSelect").value,
         fiveHourTokens: Number(document.getElementById("inFiveHour").value),
         sevenDayTokens: Number(document.getElementById("inSevenDay").value),
         monthlyUsdBudget: Number(document.getElementById("inMonthlyUsd").value),
         contextWindow: Number(document.getElementById("inCtxWindow").value),
-      };
-      const snap = await postBudgetUpdate(payload);
+      });
       modal.classList.remove("open");
+      showToast("Custom limits saved");
       if (!state.demoMode && snap?.activeContext) renderSnapshot(snap);
     });
 
-    // Live countdown ticker (1s) + data polling (4s)
-    setInterval(() => {
-      const el = document.getElementById("q5CountdownVal");
-      if (el && state.snapshot?.quotas?.fiveHour?.resetsAtMs) {
-        el.textContent = fmtCountdown(state.snapshot.quotas.fiveHour.resetsAtMs);
-      }
-    }, 1000);
-
-    setInterval(() => {
-      if (!state.demoMode) fetchData();
-    }, IS_MCP_APP ? 15000 : 4000);
-
-    window.addEventListener("resize", () => {
-      if (state.snapshot) renderDailyChart(state.snapshot.dailySeries || []);
-    });
-
-    // Click-to-copy for Claude Command chips (graceful fallback inside sandboxed iframes)
+    // Click-to-copy for Claude Command chips
     document.getElementById("cmdStrip").addEventListener("click", async (e) => {
       const chip = e.target.closest(".cmd-chip");
       if (!chip) return;
       const cmd = chip.dataset.copy;
-      let copied = false;
-      try {
-        if (navigator.clipboard && navigator.clipboard.writeText) {
-          await navigator.clipboard.writeText(cmd);
-          copied = true;
-        }
-      } catch {
-        // clipboard may be restricted in sandboxed iframe
-      }
-      if (!copied) {
-        try {
-          const ta = document.createElement("textarea");
-          ta.value = cmd;
-          ta.style.position = "fixed";
-          ta.style.opacity = "0";
-          document.body.appendChild(ta);
-          ta.select();
-          copied = document.execCommand("copy");
-          ta.remove();
-        } catch {
-          copied = false;
-        }
-      }
+      const ok = await copyText(cmd);
       const prev = chip.textContent;
-      chip.textContent = copied ? "Copied " + cmd : "Type " + cmd;
+      chip.textContent = ok ? "Copied " + cmd : "Type " + cmd;
       chip.classList.add("copied");
-      setTimeout(() => {
-        chip.textContent = prev;
-        chip.classList.remove("copied");
-      }, 1400);
+      setTimeout(() => { chip.textContent = prev; chip.classList.remove("copied"); }, 1300);
     });
 
-    // Global instant hover tooltip controller (viewport-clamped, never clipped by cards)
+    // Keyboard shortcuts (ignored when typing in inputs)
+    document.addEventListener("keydown", (e) => {
+      if (e.key === "Escape" && modal.classList.contains("open")) {
+        modal.classList.remove("open");
+        return;
+      }
+      if (["INPUT", "SELECT", "TEXTAREA"].includes(document.activeElement?.tagName)) return;
+      const k = e.key.toLowerCase();
+      if (k === "r") { fetchData(); showToast("Refreshed"); }
+      else if (k === "d") { state.demoMode = !state.demoMode; fetchData(); }
+      else if (k === "m") setCompactMode(!state.compactMode);
+      else if (k === "l") openBudgetModal();
+      else if (["1", "2", "3", "4", "5"].includes(k)) {
+        const wins = ["fiveHour", "today", "sevenDay", "thirtyDay", "allTime"];
+        const targetWin = wins[Number(k) - 1];
+        document.querySelectorAll("#windowTabs .tab-btn").forEach((b) => b.classList.toggle("active", b.dataset.win === targetWin));
+        state.activeWindow = targetWin;
+        if (state.snapshot) renderWindowKpis(state.snapshot);
+      }
+    });
+
+    // Global instant hover tooltip controller (viewport-clamped, never clipped)
     const tipEl = document.getElementById("hoverTip");
     const tipTitleEl = document.getElementById("hoverTipTitle");
     const tipBodyEl = document.getElementById("hoverTipBody");
@@ -1494,23 +1559,15 @@
       tipEl.style.top = Math.round(top) + "px";
     }
 
-    function hideHoverTip() {
-      activeTipTarget = null;
-      tipEl.classList.remove("visible");
-    }
+    function hideHoverTip() { activeTipTarget = null; tipEl.classList.remove("visible"); }
 
     document.addEventListener("mouseover", (e) => {
       const target = e.target.closest("[data-tip]");
-      if (target) {
-        if (target !== activeTipTarget) showHoverTip(target);
-      } else if (activeTipTarget) {
-        hideHoverTip();
-      }
+      if (target) { if (target !== activeTipTarget) showHoverTip(target); }
+      else if (activeTipTarget) hideHoverTip();
     });
     document.addEventListener("mouseout", (e) => {
-      if (activeTipTarget && !activeTipTarget.contains(e.relatedTarget)) {
-        hideHoverTip();
-      }
+      if (activeTipTarget && !activeTipTarget.contains(e.relatedTarget)) hideHoverTip();
     });
     document.addEventListener("focusin", (e) => {
       const target = e.target.closest("[data-tip]");
@@ -1519,15 +1576,56 @@
     document.addEventListener("focusout", hideHoverTip);
     window.addEventListener("scroll", hideHoverTip, true);
 
+    setInterval(() => {
+      const el = document.getElementById("q5CountdownVal");
+      if (el && state.snapshot?.quotas?.fiveHour?.resetsAtMs) {
+        el.textContent = fmtCountdown(state.snapshot.quotas.fiveHour.resetsAtMs);
+      }
+    }, 1000);
+
+    window.addEventListener("resize", () => {
+      if (state.snapshot) renderDailyChart(state.snapshot.dailySeries || []);
+    });
+
+    function connectSse() {
+      if (IS_MCP_APP || typeof EventSource === "undefined") return;
+      try {
+        const es = new EventSource("/api/stream");
+        es.addEventListener("open", () => {
+          state.sseConnected = true;
+          if (!state.demoMode) document.getElementById("liveText").textContent = "Live · SSE";
+        });
+        es.addEventListener("snapshot", (ev) => {
+          if (state.demoMode) return;
+          try {
+            const snap = JSON.parse(ev.data);
+            if (snap && snap.activeContext) renderSnapshot(snap);
+          } catch {}
+        });
+        es.addEventListener("error", () => {
+          state.sseConnected = false;
+        });
+      } catch {
+        // Fallback polling remains active below
+      }
+    }
+
+    setInterval(() => {
+      if (!state.demoMode && !state.sseConnected) fetchData();
+    }, IS_MCP_APP ? 15000 : 8000);
+
     async function boot() {
       if (IS_MCP_APP) {
         try {
           const initRes = await mcpSendRequest("ui/initialize", {
             protocolVersion: "2026-01-26",
             appInfo: { name: "claude-turbo", version: "1.1.0" },
-            appCapabilities: {},
+            appCapabilities: {
+              availableDisplayModes: ["inline", "fullscreen", "pip"],
+            },
           });
           state.hostCapabilities = initRes?.hostCapabilities || {};
+          if (initRes?.hostContext) applyHostContext(initRes.hostContext);
           state.mcpReady = true;
           mcpSendNotification("ui/notifications/initialized");
           if (typeof ResizeObserver !== "undefined") {
@@ -1538,14 +1636,13 @@
             }).observe(document.body);
           }
           reportSizeToHost();
-          setTimeout(() => {
-            if (!state.snapshot) fetchData();
-          }, 300);
+          setTimeout(() => { if (!state.snapshot) fetchData(); }, 300);
         } catch (err) {
           console.error("MCP App init failed:", err);
         }
       } else {
-        fetchData();
+        await fetchData();
+        connectSse();
       }
     }
 

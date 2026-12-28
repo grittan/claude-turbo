@@ -1,5 +1,5 @@
 {
-  "description": "claude-turbo lifecycle hooks for token reduction, smart command compression, automatic workflow routing, session orientation, and compaction preservation.",
+  "description": "claude-turbo v1.1 lifecycle hooks for token reduction, Grep & duplicate-read protection, smart command compression, automatic workflow routing, session orientation, and compaction preservation.",
   "hooks": {
     "SessionStart": [
       {
@@ -27,7 +27,7 @@
     ],
     "PreToolUse": [
       {
-        "matcher": "Read|Bash",
+        "matcher": "Read|Bash|Grep",
         "hooks": [
           {
             "type": "command",

@@ -1,11 +1,12 @@
 #!/usr/bin/env node
-// Local zero-dependency HTTP server for the claude-turbo Token Usage & Quota Dashboard UI.
-// Binds strictly to 127.0.0.1 for local-only privacy.
+// Local zero-dependency HTTP + Server-Sent Events (SSE) server for the claude-turbo v1.1
+// Token Usage & Quota Dashboard UI. Binds strictly to 127.0.0.1 for local-only privacy.
 
 import fs from "node:fs";
 import http from "node:http";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { getStateDir } from "../lib/config.mjs";
 import {
   buildDemoSnapshot,
   resetMetricsAction,
@@ -56,6 +57,44 @@ export function startDashboardServer(options = {}) {
   const port = options.port ?? 4319;
   const claudeDir = options.claudeDir;
 
+  const sseClients = new Set();
+  let broadcastTimer = null;
+  let watcher = null;
+
+  function broadcastSnapshot(snap) {
+    if (sseClients.size === 0) return;
+    const payload = `event: snapshot\ndata: ${JSON.stringify(snap || buildDashboardSnapshot({ claudeDir }))}\n\n`;
+    for (const res of sseClients) {
+      try {
+        res.write(payload);
+      } catch {
+        sseClients.delete(res);
+      }
+    }
+  }
+
+  function scheduleBroadcast() {
+    if (sseClients.size === 0) return;
+    clearTimeout(broadcastTimer);
+    broadcastTimer = setTimeout(() => broadcastSnapshot(), 250);
+  }
+
+  // Watch ~/.claude-turbo state dir for instant live-state / metrics / config updates
+  try {
+    const stateDir = getStateDir();
+    fs.mkdirSync(stateDir, { recursive: true });
+    watcher = fs.watch(stateDir, { persistent: false }, () => scheduleBroadcast());
+    watcher.on("error", () => {});
+  } catch {
+    watcher = null;
+  }
+
+  // Gentle periodic refresh for transcript changes while SSE clients are connected
+  const heartbeat = setInterval(() => {
+    if (sseClients.size > 0) broadcastSnapshot();
+  }, 10_000);
+  heartbeat.unref();
+
   const server = http.createServer(async (req, res) => {
     const url = new URL(req.url || "/", `http://${host}`);
 
@@ -69,7 +108,25 @@ export function startDashboardServer(options = {}) {
 
       if (req.method === "GET" && url.pathname === "/api/health") {
         const addr = server.address();
-        sendJson(res, 200, { ok: true, service: "claude-turbo-ui", port: typeof addr === "object" ? addr?.port : port });
+        sendJson(res, 200, {
+          ok: true,
+          service: "claude-turbo-ui",
+          version: "1.1.0",
+          port: typeof addr === "object" ? addr?.port : port,
+        });
+        return;
+      }
+
+      if (req.method === "GET" && url.pathname === "/api/stream") {
+        res.writeHead(200, {
+          "Content-Type": "text/event-stream; charset=utf-8",
+          "Cache-Control": "no-cache, no-transform",
+          Connection: "keep-alive",
+        });
+        sseClients.add(res);
+        const snap = buildDashboardSnapshot({ claudeDir });
+        res.write(`event: snapshot\ndata: ${JSON.stringify(snap)}\n\n`);
+        req.on("close", () => sseClients.delete(res));
         return;
       }
 
@@ -85,18 +142,24 @@ export function startDashboardServer(options = {}) {
 
       if (req.method === "POST" && url.pathname === "/api/budget") {
         const body = await readJsonBody(req);
-        sendJson(res, 200, updateBudgetAction(body, { claudeDir }));
+        const snap = updateBudgetAction(body, { claudeDir });
+        sendJson(res, 200, snap);
+        broadcastSnapshot(snap);
         return;
       }
 
       if (req.method === "POST" && url.pathname === "/api/settings") {
         const body = await readJsonBody(req);
-        sendJson(res, 200, updateSettingsAction(body, { claudeDir }));
+        const snap = updateSettingsAction(body, { claudeDir });
+        sendJson(res, 200, snap);
+        broadcastSnapshot(snap);
         return;
       }
 
       if (req.method === "POST" && url.pathname === "/api/metrics/reset") {
-        sendJson(res, 200, resetMetricsAction({ claudeDir }));
+        const snap = resetMetricsAction({ claudeDir });
+        sendJson(res, 200, snap);
+        broadcastSnapshot(snap);
         return;
       }
 
@@ -104,6 +167,26 @@ export function startDashboardServer(options = {}) {
     } catch (err) {
       sendJson(res, 500, { error: err.message });
     }
+  });
+
+  server.on("close", () => {
+    clearInterval(heartbeat);
+    clearTimeout(broadcastTimer);
+    if (watcher) {
+      try {
+        watcher.close();
+      } catch {
+        // ignore
+      }
+    }
+    for (const c of sseClients) {
+      try {
+        c.end();
+      } catch {
+        // ignore
+      }
+    }
+    sseClients.clear();
   });
 
   return new Promise((resolve, reject) => {
@@ -116,14 +199,13 @@ export function startDashboardServer(options = {}) {
   });
 }
 
-// Run directly via `node ui/server.mjs [--port 4319]`
 const isMain = process.argv[1] && path.resolve(process.argv[1]) === path.resolve(fileURLToPath(import.meta.url));
 if (isMain) {
   const portArgIdx = process.argv.indexOf("--port");
   const port = portArgIdx >= 0 ? Number(process.argv[portArgIdx + 1]) : Number(process.env.PORT || 4319);
   startDashboardServer({ port })
     .then(({ url }) => {
-      console.log(`⚡ claude-turbo Dashboard running at ${url}`);
+      console.log(`⚡ claude-turbo v1.1 Dashboard running at ${url} (SSE live stream enabled)`);
       console.log(`   Press Ctrl+C to stop.`);
     })
     .catch((err) => {

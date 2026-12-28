@@ -12,13 +12,14 @@ allowed-tools:
   - mcp__code-lens__file_outline
   - mcp__code-lens__read_symbol
   - mcp__code-lens__smart_search
+  - mcp__code-lens__impact_map
 ---
 # Isolated Diff Audit (Auto-Triggered Before Finishing Multi-File Changes)
 
 You are running in a forked context. Perform a sharp, high-signal review of the current working tree changes:
 
 1. Run `git status --short` and `git diff` (include staged changes with `git diff --cached`).
-2. For each modified symbol, check callers across the repository with `mcp__code-lens__smart_search` to catch broken contracts or missed updates.
+2. For each modified file/symbol, run `mcp__code-lens__impact_map` or `smart_search` to catch broken contracts, missed callers, or untested branches.
 3. Hunt for:
    - Correctness bugs, null/boundary failures, async/error-handling gaps
    - Unintended side effects, breaking API changes, security flaws

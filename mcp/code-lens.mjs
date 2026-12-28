@@ -1,12 +1,13 @@
 #!/usr/bin/env node
-// code-lens: Zero-dependency local MCP stdio server for token-efficient code navigation
-// AND an interactive MCP App (ui://claude-turbo/dashboard) that renders the live
-// Token Usage & Remaining-Quota Dashboard right inside Claude Desktop.
+// code-lens v1.1: Zero-dependency local MCP stdio server for token-efficient code navigation,
+// impact/caller blast-radius analysis, AND an interactive MCP App (ui://claude-turbo/dashboard)
+// embedded inside Claude Desktop.
 
 import fs from "node:fs";
 import path from "node:path";
 import readline from "node:readline";
 import {
+  buildImpactMap,
   buildRepoMap,
   extractOutline,
   formatOutline,
@@ -35,7 +36,7 @@ const RESOURCES = [
   {
     uri: DASHBOARD_UI_URI,
     name: "Claude Turbo Dashboard",
-    description: "Interactive Token Usage, Remaining Quota & Optimizer Cockpit embedded inside Claude.",
+    description: "Interactive Token Usage, Remaining Quota, Burn-Rate Forecast & Optimizer Cockpit embedded inside Claude.",
     mimeType: "text/html;profile=mcp-app",
     _meta: {
       ui: {
@@ -49,7 +50,7 @@ const TOOLS = [
   {
     name: "repo_map",
     description:
-      "Compact gitignore-aware repo map with line counts and top-level symbols. Use first to orient in a codebase instead of running many ls/glob/Read calls.",
+      "Compact gitignore-aware repo map with cached line counts and top-level symbols. Use first to orient in a codebase instead of running many ls/glob/Read calls.",
     inputSchema: {
       type: "object",
       properties: {
@@ -63,7 +64,7 @@ const TOOLS = [
   {
     name: "file_outline",
     description:
-      "Extract structural outline (imports, classes, functions, methods, headings + exact line ranges) without reading full file bodies. Cuts file read tokens 80-95%.",
+      "Extract structural outline (imports, decorators, classes, functions, methods, headings + exact line ranges) without reading full bodies. Cuts file read tokens 80-95%.",
     inputSchema: {
       type: "object",
       properties: {
@@ -106,10 +107,24 @@ const TOOLS = [
     },
   },
   {
+    name: "impact_map",
+    description:
+      "Compute blast radius before refactoring: finds all source importers, symbol callers, and related test files in one fast call so edits never break downstream callers.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        path: { type: "string", description: "Target file path being modified." },
+        symbol: { type: "string", description: "Optional specific symbol name to trace callers for." },
+        root: { type: "string", description: "Repository root directory (defaults to cwd)." },
+      },
+      required: ["path"],
+    },
+  },
+  {
     name: "show_dashboard",
     title: "Claude Turbo Dashboard",
     description:
-      "Open the interactive Claude Turbo Token Usage, Remaining Quota & Optimizer Controls UI directly inside Claude. Use when the user asks to see token usage, remaining quota, or Claude Turbo controls.",
+      "Open the interactive Claude Turbo Token Usage, Remaining Quota, Burn-Rate & Optimizer Controls UI directly inside Claude.",
     inputSchema: {
       type: "object",
       properties: {
@@ -123,17 +138,11 @@ const TOOLS = [
       "ui/resourceUri": DASHBOARD_UI_URI,
     },
   },
-  // App-only backend tools (visibility: ["app"]) — invoked by the embedded dashboard UI over postMessage;
-  // hidden from the model so they add 0 startup tokens to Claude's context.
+  // App-only backend tools (hidden from LLM context — 0 extra startup tokens)
   {
     name: "turbo_get_snapshot",
     description: "Fetch live or demo token usage snapshot for the Claude Turbo UI.",
-    inputSchema: {
-      type: "object",
-      properties: {
-        demo: { type: "boolean" },
-      },
-    },
+    inputSchema: { type: "object", properties: { demo: { type: "boolean" } } },
     _meta: { ui: { visibility: ["app"] } },
   },
   {
@@ -153,15 +162,23 @@ const TOOLS = [
   },
   {
     name: "turbo_update_settings",
-    description: "Toggle claude-turbo optimizer hooks from the Claude Turbo UI.",
+    description: "Toggle claude-turbo optimizer hooks and workflow thresholds from the UI.",
     inputSchema: {
       type: "object",
       properties: {
         readGuard: { type: "boolean" },
+        duplicateReadGuard: { type: "boolean" },
+        grepGuard: { type: "boolean" },
         bashCompression: { type: "boolean" },
         contextMonitor: { type: "boolean" },
         sessionOrient: { type: "boolean" },
         autoWorkflows: { type: "boolean" },
+        autoPlanFirst: { type: "boolean" },
+        autoSmartDebug: { type: "boolean" },
+        autoAuditDiff: { type: "boolean" },
+        autoHandoff: { type: "boolean" },
+        handoffContextPercent: { type: "number" },
+        auditAfterFiles: { type: "number" },
       },
     },
     _meta: { ui: { visibility: ["app"] } },
@@ -203,34 +220,22 @@ function handleToolCall(name, args = {}) {
 
     if (name === "turbo_get_snapshot") {
       const snap = args.demo ? buildDemoSnapshot() : buildDashboardSnapshot();
-      return {
-        content: [{ type: "text", text: "Snapshot refreshed." }],
-        structuredContent: snap,
-      };
+      return { content: [{ type: "text", text: "Snapshot refreshed." }], structuredContent: snap };
     }
 
     if (name === "turbo_update_budget") {
       const snap = updateBudgetAction(args);
-      return {
-        content: [{ type: "text", text: `Updated budget plan to ${snap.budget.plan}.` }],
-        structuredContent: snap,
-      };
+      return { content: [{ type: "text", text: `Updated budget plan to ${snap.budget.plan}.` }], structuredContent: snap };
     }
 
     if (name === "turbo_update_settings") {
       const snap = updateSettingsAction(args);
-      return {
-        content: [{ type: "text", text: "Updated claude-turbo optimizer settings." }],
-        structuredContent: snap,
-      };
+      return { content: [{ type: "text", text: "Updated claude-turbo optimizer settings." }], structuredContent: snap };
     }
 
     if (name === "turbo_reset_metrics") {
       const snap = resetMetricsAction();
-      return {
-        content: [{ type: "text", text: "Reset claude-turbo savings metrics." }],
-        structuredContent: snap,
-      };
+      return { content: [{ type: "text", text: "Reset claude-turbo savings metrics." }], structuredContent: snap };
     }
 
     if (name === "repo_map") {
@@ -309,6 +314,16 @@ function handleToolCall(name, args = {}) {
       return { content: [{ type: "text", text }] };
     }
 
+    if (name === "impact_map") {
+      const root = resolveTargetPath(args.root);
+      const target = resolveTargetPath(args.path);
+      if (!fs.existsSync(target)) {
+        return { isError: true, content: [{ type: "text", text: `File not found: ${target}` }] };
+      }
+      const text = buildImpactMap(root, target, { symbol: args.symbol ?? null });
+      return { content: [{ type: "text", text }] };
+    }
+
     return { isError: true, content: [{ type: "text", text: `Unknown tool: ${name}` }] };
   } catch (err) {
     return {
@@ -327,10 +342,103 @@ function handleReadResource(uri) {
           uri: DASHBOARD_UI_URI,
           mimeType: "text/html;profile=mcp-app",
           text: html,
-          _meta: {
-            ui: {
-              prefersBorder: true,
-            },
+          _meta: { ui: { prefersBorder: true } },
+        },
+      ],
+    };
+  }
+  return null;
+}
+
+const PROMPTS = [
+  {
+    name: "claude-turbo-dashboard",
+    title: "⚡ Open Claude Turbo Dashboard",
+    description: "Load the interactive Claude Turbo Token Usage, Remaining Quota, Burn Forecast & Optimizer Cockpit right inside Claude.",
+    arguments: [
+      { name: "demo", description: "Optional: 'true' to open in sanitized Demo Preview mode.", required: false },
+    ],
+  },
+  {
+    name: "claude-turbo-stats",
+    title: "📊 Quick Token Stats & Quota Left",
+    description: "Check active context remaining, 5-hour/7-day quota left, burn pace, and total tokens saved by claude-turbo.",
+    arguments: [],
+  },
+  {
+    name: "claude-turbo-workflow",
+    title: "🤖 Run Smart Workflow (Plan / Debug / Audit / Handoff)",
+    description: "Launch plan-first, smart-debug, audit-diff, or handoff (always asks before /clear) directly from Claude's + menu.",
+    arguments: [
+      { name: "mode", description: "One of: plan-first, smart-debug, audit-diff, handoff (default: plan-first).", required: false },
+    ],
+  },
+  {
+    name: "claude-turbo-impact",
+    title: "🔍 Trace Refactor Impact Map",
+    description: "Use code-lens impact_map to list all importers, symbol callers, and related tests before editing a file.",
+    arguments: [
+      { name: "file", description: "Target file path to inspect.", required: true },
+      { name: "symbol", description: "Optional symbol name to trace.", required: false },
+    ],
+  },
+];
+
+function handleGetPrompt(name, args = {}) {
+  if (name === "claude-turbo-dashboard") {
+    const demo = String(args?.demo || "").toLowerCase() === "true";
+    return {
+      description: "Open the interactive Claude Turbo Token Usage & Quota Dashboard inside Claude.",
+      messages: [
+        {
+          role: "user",
+          content: {
+            type: "text",
+            text: `Call the code-lens \`show_dashboard\` tool${demo ? " with demo=true" : ""} right now so I can view my interactive Claude Turbo token usage, remaining quota, and optimizer controls directly here.`,
+          },
+        },
+      ],
+    };
+  }
+  if (name === "claude-turbo-stats") {
+    const snap = buildDashboardSnapshot();
+    return {
+      description: "Live snapshot of Claude Code token usage and remaining quota.",
+      messages: [
+        {
+          role: "user",
+          content: {
+            type: "text",
+            text: `Here is my live claude-turbo telemetry. Call \`show_dashboard\` if interactive UI is available, or give me a 3-line summary highlighting what I have left and any efficiency tips:\n\n${formatSnapshotTextSummary(snap)}`,
+          },
+        },
+      ],
+    };
+  }
+  if (name === "claude-turbo-workflow") {
+    const mode = String(args?.mode || "plan-first").trim().toLowerCase();
+    const map = {
+      "plan-first": "Run the /plan-first workflow: map scope cheaply with code-lens (repo_map, file_outline, impact_map) and present a concise verified plan before editing files.",
+      "smart-debug": "Run the /smart-debug workflow: reproduce minimally, inspect surgically with code-lens, state the verified root cause before editing, and lock in a regression check.",
+      "audit-diff": "Run the /audit-diff workflow in an isolated context: inspect git diff and caller impact via impact_map, and surface only real bugs, regressions, or edge cases.",
+      handoff: "Run the /handoff workflow: write a compact .claude-turbo-handoff.md checkpoint grounded in git status, then ASK MY PERMISSION before suggesting or running /clear.",
+    };
+    return {
+      description: `Launch claude-turbo ${mode} workflow.`,
+      messages: [{ role: "user", content: { type: "text", text: map[mode] || map["plan-first"] } }],
+    };
+  }
+  if (name === "claude-turbo-impact") {
+    const file = args?.file || "";
+    const sym = args?.symbol ? ` for symbol "${args.symbol}"` : "";
+    return {
+      description: "Trace callers, importers, and related test files before refactoring.",
+      messages: [
+        {
+          role: "user",
+          content: {
+            type: "text",
+            text: `Call code-lens \`impact_map\` on "${file}"${sym} and summarize the blast radius and exact test files we should run after editing.`,
           },
         },
       ],
@@ -342,11 +450,7 @@ function handleReadResource(uri) {
 function handleMessage(msg) {
   if (!msg || typeof msg !== "object") return;
   const { id, method, params } = msg;
-
-  // Notifications have no id
-  if (id === undefined || id === null) {
-    return;
-  }
+  if (id === undefined || id === null) return;
 
   if (method === "initialize") {
     const clientVersion = params?.protocolVersion || "2025-03-26";
@@ -355,48 +459,25 @@ function handleMessage(msg) {
       capabilities: {
         tools: { listChanged: false },
         resources: { listChanged: false },
+        prompts: { listChanged: false },
       },
       serverInfo: SERVER_INFO,
     });
     return;
   }
 
-  if (method === "ping") {
-    sendResult(id, {});
-    return;
-  }
-
-  if (method === "tools/list") {
-    sendResult(id, { tools: TOOLS });
-    return;
-  }
-
-  if (method === "tools/call") {
-    const toolName = params?.name;
-    const toolArgs = params?.arguments || {};
-    const result = handleToolCall(toolName, toolArgs);
-    sendResult(id, result);
-    return;
-  }
-
-  if (method === "resources/list") {
-    sendResult(id, { resources: RESOURCES });
-    return;
-  }
-
+  if (method === "ping") return sendResult(id, {});
+  if (method === "tools/list") return sendResult(id, { tools: TOOLS });
+  if (method === "tools/call") return sendResult(id, handleToolCall(params?.name, params?.arguments || {}));
+  if (method === "resources/list") return sendResult(id, { resources: RESOURCES });
   if (method === "resources/read") {
     const res = handleReadResource(params?.uri);
-    if (res) {
-      sendResult(id, res);
-    } else {
-      sendError(id, -32002, `Resource not found: ${params?.uri}`);
-    }
-    return;
+    return res ? sendResult(id, res) : sendError(id, -32002, `Resource not found: ${params?.uri}`);
   }
-
-  if (method === "prompts/list") {
-    sendResult(id, { prompts: [] });
-    return;
+  if (method === "prompts/list") return sendResult(id, { prompts: PROMPTS });
+  if (method === "prompts/get") {
+    const p = handleGetPrompt(params?.name, params?.arguments || {});
+    return p ? sendResult(id, p) : sendError(id, -32602, `Prompt not found: ${params?.name}`);
   }
 
   sendError(id, -32601, `Method not found: ${method}`);
@@ -411,13 +492,10 @@ rl.on("line", (line) => {
   const trimmed = line.trim();
   if (!trimmed) return;
   try {
-    const msg = JSON.parse(trimmed);
-    handleMessage(msg);
+    handleMessage(JSON.parse(trimmed));
   } catch (err) {
     process.stderr.write(`[code-lens] Invalid JSON-RPC message: ${err.message}\n`);
   }
 });
 
-rl.on("close", () => {
-  process.exit(0);
-});
+rl.on("close", () => process.exit(0));

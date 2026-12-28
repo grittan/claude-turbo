@@ -5,9 +5,9 @@ import os from "node:os";
 import path from "node:path";
 import { after, before, describe, test } from "node:test";
 import { classifyCommand, compressOutput } from "../lib/cmd-compress.mjs";
-import { buildRepoMap, extractOutline, formatOutline, readSymbolSlice, smartSearch } from "../lib/code-analyzer.mjs";
+import { buildImpactMap, buildRepoMap, extractOutline, formatOutline, readSymbolSlice, smartSearch } from "../lib/code-analyzer.mjs";
 import { PLUGIN_ROOT } from "../lib/config.mjs";
-import { buildDashboardSnapshot, scanClaudeTranscripts } from "../lib/usage-scanner.mjs";
+import { buildDashboardSnapshot, clearTranscriptCache, scanClaudeTranscripts } from "../lib/usage-scanner.mjs";
 import { startDashboardServer } from "../ui/server.mjs";
 
 let tmpRoot;
@@ -66,7 +66,9 @@ describe("code-analyzer", () => {
       "import os",
       "",
       "class Worker:",
-      "    def run(self, x):",
+      "    @classmethod",
+      "    def run(",
+      "        cls, x):",
       "        return x * 2",
       "",
       "def helper():",
@@ -77,13 +79,32 @@ describe("code-analyzer", () => {
     assert.deepEqual(
       outline.symbols.map((s) => [s.kind, s.name, s.startLine, s.endLine]),
       [
-        ["class", "Worker", 3, 5],
-        ["method", "Worker.run", 4, 5],
-        ["fn", "helper", 7, 8],
+        ["class", "Worker", 3, 7],
+        ["method", "Worker.run", 5, 7],
+        ["fn", "helper", 9, 10],
       ]
     );
+    const runSym = outline.symbols.find((s) => s.name === "Worker.run");
+    assert.match(runSym.signature, /@classmethod/);
+    assert.match(runSym.signature, /cls, x/);
     const formatted = formatOutline(outline);
-    assert.match(formatted, /L3-L5 \[class\]/);
+    assert.match(formatted, /L3-L7 \[class\]/);
+  });
+
+  test("buildImpactMap traces importers, symbol callers, and related tests", () => {
+    const repo = path.join(tmpRoot, "impact-repo");
+    fs.mkdirSync(path.join(repo, "src"), { recursive: true });
+    fs.mkdirSync(path.join(repo, "tests"), { recursive: true });
+
+    const target = path.join(repo, "src", "tokens.js");
+    fs.writeFileSync(target, "export function countTokens(s) { return s.length / 4; }\n");
+    fs.writeFileSync(path.join(repo, "src", "runner.js"), "import { countTokens } from './tokens.js';\ncountTokens('abc');\n");
+    fs.writeFileSync(path.join(repo, "tests", "tokens.test.js"), "import { countTokens } from '../src/tokens.js';\ncountTokens('x');\n");
+
+    const impact = buildImpactMap(repo, target, { symbol: "countTokens" });
+    assert.match(impact, /src\/runner\.js/);
+    assert.match(impact, /tests\/tokens\.test\.js/);
+    assert.match(impact, /Blast Radius: LOW/);
   });
 
   test("repo_map and smart_search respect ignores and rank source files first", () => {
@@ -113,11 +134,27 @@ describe("cmd-compress", () => {
   test("classifies safe commands and rejects piped/chained/dangerous commands", () => {
     assert.equal(classifyCommand("npx vitest run").wrappable, true);
     assert.equal(classifyCommand("git diff HEAD").kind, "git-diff");
-    assert.equal(classifyCommand("pytest -q").kind, "test");
+    assert.equal(classifyCommand("pytest -q 2>&1").kind, "test");
+    const cdCls = classifyCommand("cd frontend && npm test");
+    assert.equal(cdCls.wrappable, true);
+    assert.equal(cdCls.kind, "test");
+    assert.equal(cdCls.cwdDir, "frontend");
+    assert.equal(cdCls.innerCommand, "npm test");
+    assert.equal(classifyCommand("npm install").kind, "install");
+    assert.equal(classifyCommand("cd ../evil && npm test").wrappable, false);
     assert.equal(classifyCommand("pytest | head").wrappable, false);
     assert.equal(classifyCommand("git status && rm -rf /").wrappable, false);
     assert.equal(classifyCommand("vitest --watch").wrappable, false);
     assert.equal(classifyCommand("rm -rf dist").wrappable, false);
+
+    const installLog = [
+      ...Array.from({ length: 40 }, (_, i) => `npm warn deprecated old-pkg-${i}@1.0.0: please upgrade`),
+      "added 124 packages in 3s",
+      "found 0 vulnerabilities",
+    ].join("\n");
+    const cInst = compressOutput(installLog, { kind: "install", exitCode: 0 });
+    assert.match(cInst.text, /added 124 packages/);
+    assert.match(cInst.text, /40 progress\/deprecation lines omitted/);
   });
 
   test("compresses passing test output dramatically and preserves failing details", () => {
@@ -174,6 +211,8 @@ describe("MCP server code-lens & MCP App UI", () => {
       { jsonrpc: "2.0", id: 7, method: "tools/call", params: { name: "show_dashboard", arguments: { demo: true } } },
       { jsonrpc: "2.0", id: 8, method: "tools/call", params: { name: "turbo_update_budget", arguments: { plan: "max20x" } } },
       { jsonrpc: "2.0", id: 9, method: "tools/call", params: { name: "turbo_update_settings", arguments: { bashCompression: false } } },
+      { jsonrpc: "2.0", id: 10, method: "prompts/list" },
+      { jsonrpc: "2.0", id: 11, method: "prompts/get", params: { name: "claude-turbo-dashboard" } },
     ]
       .map((r) => JSON.stringify(r))
       .join("\n") + "\n";
@@ -186,12 +225,14 @@ describe("MCP server code-lens & MCP App UI", () => {
 
     assert.equal(res.status, 0, res.stderr);
     const lines = res.stdout.trim().split(/\r?\n/).map((l) => JSON.parse(l));
-    assert.equal(lines.length, 9);
+    assert.equal(lines.length, 11);
     assert.equal(lines[0].result.serverInfo.name, "code-lens");
     assert.ok(lines[0].result.capabilities.resources, "must declare resources capability for MCP Apps");
+    assert.ok(lines[0].result.capabilities.prompts, "must declare prompts capability for Claude Desktop + menu");
 
     const tools = lines[1].result.tools;
-    assert.equal(tools.length, 9);
+    assert.equal(tools.length, 10);
+    assert.ok(tools.some((t) => t.name === "impact_map"));
     const showTool = tools.find((t) => t.name === "show_dashboard");
     assert.equal(showTool._meta.ui.resourceUri, "ui://claude-turbo/dashboard");
 
@@ -207,6 +248,8 @@ describe("MCP server code-lens & MCP App UI", () => {
     assert.equal(lines[6].result.structuredContent.isDemo, true);
     assert.equal(lines[7].result.structuredContent.budget.plan, "max20x");
     assert.equal(lines[8].result.structuredContent.config.bashCompression.enabled, false);
+    assert.equal(lines[9].result.prompts.length, 4);
+    assert.match(lines[10].result.messages[0].content.text, /show_dashboard/);
   });
 });
 
@@ -265,6 +308,46 @@ describe("lifecycle hooks & statusLine", () => {
       env,
     });
     assert.equal(rUnsafe.stdout.trim(), "");
+
+    // 5. Unbounded Grep gets head_limit=50 injected; bounded Grep passes untouched
+    const rGrep = spawnSync(process.execPath, [hookScript], {
+      input: JSON.stringify({ tool_name: "Grep", tool_input: { pattern: "foo" }, cwd: tmpRoot }),
+      encoding: "utf8",
+      env,
+    });
+    const outGrep = JSON.parse(rGrep.stdout);
+    assert.equal(outGrep.hookSpecificOutput.updatedInput.head_limit, 50);
+
+    const rGrepBounded = spawnSync(process.execPath, [hookScript], {
+      input: JSON.stringify({ tool_name: "Grep", tool_input: { pattern: "foo", head_limit: 20 }, cwd: tmpRoot }),
+      encoding: "utf8",
+      env,
+    });
+    assert.equal(rGrepBounded.stdout.trim(), "");
+
+    // 6. Duplicate unchanged-file Read in same session gets capped with outline
+    const medFile = path.join(tmpRoot, "med.js");
+    const medLines = ["export function alpha() { return 1; }"];
+    for (let i = 0; i < 110; i++) medLines.push(`// line ${i}`);
+    medLines.push("export function beta() { return 2; }");
+    fs.writeFileSync(medFile, medLines.join("\n"));
+
+    const rFirst = spawnSync(process.execPath, [hookScript], {
+      input: JSON.stringify({ session_id: "dup-sess", tool_name: "Read", tool_input: { file_path: medFile }, cwd: tmpRoot }),
+      encoding: "utf8",
+      env,
+    });
+    assert.equal(rFirst.stdout.trim(), "", "first read of medium file passes through untouched");
+
+    const rSecond = spawnSync(process.execPath, [hookScript], {
+      input: JSON.stringify({ session_id: "dup-sess", tool_name: "Read", tool_input: { file_path: medFile }, cwd: tmpRoot }),
+      encoding: "utf8",
+      env,
+    });
+    const outSecond = JSON.parse(rSecond.stdout);
+    assert.equal(outSecond.hookSpecificOutput.updatedInput.limit, 40);
+    assert.match(outSecond.hookSpecificOutput.additionalContext, /already read unchanged/);
+    assert.match(outSecond.hookSpecificOutput.additionalContext, /beta/);
   });
 
   test("pre-compact outputs plain text (not JSON) and statusline updates live-state", () => {
@@ -416,6 +499,7 @@ describe("usage-scanner & Web Dashboard UI server", () => {
     ];
     fs.writeFileSync(path.join(projDir, "sess-1.jsonl"), lines.join("\n") + "\n");
 
+    clearTranscriptCache();
     const scan = scanClaudeTranscripts({ claudeDir: fakeClaude });
     assert.equal(scan.records.length, 2, "should deduplicate req-1");
     assert.equal(scan.records.find((r) => r.key === "req-1").outputTokens, 450);
@@ -433,13 +517,27 @@ describe("usage-scanner & Web Dashboard UI server", () => {
       const snapRes = await fetch(`${url}/api/snapshot`);
       const snap = await snapRes.json();
       assert.equal(snap.hasRealData, true);
+      assert.equal(snap.version, "1.1.0");
       assert.equal(snap.windows.today.turns, 2);
       assert.equal(snap.windows.today.outputTokens, 570);
+      assert.ok(snap.burnRate && typeof snap.burnRate.tokensPerHour === "number");
+      assert.ok(Array.isArray(snap.topProjects) && snap.topProjects.length === 1);
       assert.ok(snap.quotas.fiveHour.remainingPercent <= 100);
+
+      // Verify SSE /api/stream emits an initial snapshot event
+      const ac = new AbortController();
+      const sseRes = await fetch(`${url}/api/stream`, { signal: ac.signal });
+      assert.equal(sseRes.status, 200);
+      assert.match(sseRes.headers.get("content-type") || "", /text\/event-stream/);
+      const reader = sseRes.body.getReader();
+      const firstChunk = new TextDecoder().decode((await reader.read()).value);
+      ac.abort();
+      assert.match(firstChunk, /event: snapshot/);
 
       const demoRes = await fetch(`${url}/api/demo`);
       const demo = await demoRes.json();
       assert.equal(demo.isDemo, true);
+      assert.ok(demo.burnRate && demo.topProjects.length > 0 && demo.insights.length > 0);
 
       const budgetRes = await fetch(`${url}/api/budget`, {
         method: "POST",
@@ -453,10 +551,14 @@ describe("usage-scanner & Web Dashboard UI server", () => {
       const setRes = await fetch(`${url}/api/settings`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ readGuard: false }),
+        body: JSON.stringify({ readGuard: false, grepGuard: false, duplicateReadGuard: false, handoffContextPercent: 70, auditAfterFiles: 4 }),
       });
       const updatedCfg = await setRes.json();
       assert.equal(updatedCfg.config.readGuard.enabled, false);
+      assert.equal(updatedCfg.config.grepGuard.enabled, false);
+      assert.equal(updatedCfg.config.duplicateReadGuard.enabled, false);
+      assert.equal(updatedCfg.config.autoWorkflows.handoffContextPercent, 70);
+      assert.equal(updatedCfg.config.autoWorkflows.auditAfterFiles, 4);
     } finally {
       server.close();
       if (prevStateEnv === undefined) delete process.env.CLAUDE_TURBO_STATE_DIR;

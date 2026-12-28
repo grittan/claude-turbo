@@ -1,15 +1,17 @@
 #!/usr/bin/env node
-// Consolidated PreToolUse hook for Read and Bash.
+// Consolidated PreToolUse hook for Read, Bash, and Grep (v1.1).
 // - Read: blocks noisy lockfiles/minified/dist dumps without offset/limit;
+//   prevents duplicate unbounded re-reads of unchanged files in the same session;
 //   auto-caps huge unbounded source reads and injects full structural outline.
-// - Bash: wraps strictly whitelisted non-piped commands through cmd-wrap.mjs.
+// - Grep: caps unbounded Grep calls lacking head_limit to avoid 500-line context floods.
+// - Bash: wraps strictly whitelisted commands (including `cd dir && cmd` and `2>&1`) via cmd-wrap.mjs.
 // Fails open safely on any unexpected input so Claude Code is never disrupted.
 
 import fs from "node:fs";
 import path from "node:path";
 import { classifyCommand } from "../lib/cmd-compress.mjs";
 import { extractOutline, formatOutline } from "../lib/code-analyzer.mjs";
-import { PLUGIN_ROOT, estimateTokens, loadConfig, recordMetric } from "../lib/config.mjs";
+import { PLUGIN_ROOT, estimateTokens, getStateDir, loadConfig, recordMetric } from "../lib/config.mjs";
 import { isNoisyFile } from "../lib/ignore.mjs";
 
 async function readStdin() {
@@ -24,9 +26,34 @@ function respond(hookSpecificOutput) {
   process.stdout.write(JSON.stringify({ hookSpecificOutput }) + "\n");
 }
 
-function handleRead(toolInput, cwd, cfg) {
+function getReadHistoryFile(sessionId) {
+  const safeId = String(sessionId || "default").replace(/[^a-zA-Z0-9_-]/g, "_").slice(0, 64);
+  const dir = path.join(getStateDir(), "sessions");
+  fs.mkdirSync(dir, { recursive: true });
+  return path.join(dir, `${safeId}-reads.json`);
+}
+
+function loadReadHistory(file) {
+  if (!fs.existsSync(file)) return {};
+  try {
+    return JSON.parse(fs.readFileSync(file, "utf8")) || {};
+  } catch {
+    return {};
+  }
+}
+
+function saveReadHistory(file, map) {
+  try {
+    fs.writeFileSync(file, JSON.stringify(map), "utf8");
+  } catch {
+    // ignore state write errors
+  }
+}
+
+function handleRead(toolInput, cwd, sessionId, cfg) {
   const guard = cfg.readGuard || {};
-  if (guard.enabled === false) return;
+  const dupGuard = cfg.duplicateReadGuard || {};
+  if (guard.enabled === false && dupGuard.enabled === false) return;
 
   const filePath = toolInput?.file_path;
   if (!filePath || typeof filePath !== "string") return;
@@ -36,7 +63,7 @@ function handleRead(toolInput, cwd, cfg) {
 
   const resolved = path.isAbsolute(filePath) ? filePath : path.resolve(cwd || process.cwd(), filePath);
 
-  if (guard.blockNoisyFiles !== false) {
+  if (guard.enabled !== false && guard.blockNoisyFiles !== false) {
     const check = isNoisyFile(filePath);
     if (check.noisy) {
       let estTokens = 4000;
@@ -78,8 +105,7 @@ function handleRead(toolInput, cwd, cfg) {
 
   let content;
   try {
-    // Only read up to 2MB for outline analysis
-    if (stat.size > 2 * 1024 * 1024) {
+    if (guard.enabled !== false && stat.size > 2 * 1024 * 1024) {
       recordMetric({
         kind: "read_capped_giant",
         file: path.basename(filePath),
@@ -101,11 +127,61 @@ function handleRead(toolInput, cwd, cfg) {
     return;
   }
 
-  if (content.includes("\0")) return; // binary file — let Claude's built-in Read handle it
+  if (content.includes("\0")) return;
 
   const lines = content.split(/\r?\n/);
-  if (lines.length < thresholdLines && stat.size < thresholdBytes) {
-    return; // Normal-sized file — pass straight through
+
+  // Duplicate unchanged-file read protection (within the same session)
+  const dupMinLines = dupGuard.minLines ?? 80;
+  const dupPreviewLimit = dupGuard.previewLineLimit ?? 40;
+  const histFile = getReadHistoryFile(sessionId);
+  const hist = loadReadHistory(histFile);
+  const prevRead = hist[resolved];
+
+  if (
+    dupGuard.enabled !== false &&
+    lines.length >= dupMinLines &&
+    prevRead &&
+    prevRead.mtimeMs === stat.mtimeMs &&
+    prevRead.size === stat.size
+  ) {
+    prevRead.count = (prevRead.count || 1) + 1;
+    saveReadHistory(histFile, hist);
+
+    const outline = extractOutline(content, filePath, { includeImports: false });
+    const outlineText = formatOutline(outline, 3000);
+    const rawTokens = estimateTokens(content);
+    const previewChars = lines.slice(0, dupPreviewLimit).join("\n").length;
+    const newTokens = estimateTokens(previewChars) + estimateTokens(outlineText);
+    const savedTokens = Math.max(0, rawTokens - newTokens);
+
+    recordMetric({
+      kind: "read_duplicate_prevented",
+      file: path.basename(filePath),
+      totalLines: lines.length,
+      rawTokens,
+      compressedTokens: newTokens,
+      savedTokens,
+    });
+
+    respond({
+      hookEventName: "PreToolUse",
+      permissionDecision: "allow",
+      permissionDecisionReason: `[claude-turbo] Prevented duplicate full Read of unchanged ${path.basename(filePath)} (saved ~${savedTokens} tokens).`,
+      updatedInput: { ...toolInput, offset: 1, limit: dupPreviewLimit },
+      additionalContext:
+        `[claude-turbo] ${path.basename(filePath)} (${lines.length} lines) was already read unchanged in this session (read #${prevRead.count}, saved ~${savedTokens} tokens). ` +
+        `Capped to L1-${dupPreviewLimit} + outline below; pass explicit offset/limit or use code-lens read_symbol for specific lines:\n\n${outlineText}`,
+    });
+    return;
+  }
+
+  // Record this read for future duplicate detection
+  hist[resolved] = { mtimeMs: stat.mtimeMs, size: stat.size, lines: lines.length, count: 1 };
+  saveReadHistory(histFile, hist);
+
+  if (guard.enabled === false || (lines.length < thresholdLines && stat.size < thresholdBytes)) {
+    return;
   }
 
   const outline = extractOutline(content, filePath, { includeImports: true });
@@ -139,6 +215,35 @@ function handleRead(toolInput, cwd, cfg) {
   });
 }
 
+function handleGrep(toolInput, cfg) {
+  const grepCfg = cfg.grepGuard || {};
+  if (grepCfg.enabled === false) return;
+
+  // Respect explicit limits or compact file-only/count modes
+  if (toolInput?.head_limit !== undefined && Number(toolInput.head_limit) > 0) return;
+  if (toolInput?.output_mode === "count") return;
+
+  const limit = grepCfg.defaultHeadLimit ?? 50;
+  recordMetric({
+    kind: "grep_capped",
+    pattern: String(toolInput?.pattern || "").slice(0, 60),
+    headLimit: limit,
+    savedTokens: 600, // conservative estimate for preventing unbounded grep dumps
+  });
+
+  respond({
+    hookEventName: "PreToolUse",
+    permissionDecision: "allow",
+    permissionDecisionReason: `[claude-turbo] Applied head_limit=${limit} to unbounded Grep to prevent context flood.`,
+    updatedInput: {
+      ...toolInput,
+      head_limit: limit,
+    },
+    additionalContext:
+      `[claude-turbo] Capped unbounded Grep to head_limit=${limit}. Prefer code-lens smart_search for source-prioritized, grouped search results or pass an explicit head_limit/path.`,
+  });
+}
+
 function handleBash(toolInput, cfg) {
   const bashCfg = cfg.bashCompression || {};
   if (bashCfg.enabled === false) return;
@@ -150,7 +255,8 @@ function handleBash(toolInput, cfg) {
   if (!cls.wrappable) return;
 
   const wrapScript = path.join(PLUGIN_ROOT, "hooks", "cmd-wrap.mjs").replace(/\\/g, "/");
-  const wrappedCmd = `node "${wrapScript}" --kind ${cls.kind} -- ${command}`;
+  const cwdFlag = cls.cwdDir ? ` --cwd "${cls.cwdDir.replace(/"/g, "")}"` : "";
+  const wrappedCmd = `node "${wrapScript}" --kind ${cls.kind}${cwdFlag} -- ${cls.innerCommand || command}`;
   const decision = bashCfg.permissionDecision === "ask" ? "ask" : "allow";
 
   respond({
@@ -174,7 +280,9 @@ async function main() {
     const toolInput = payload.tool_input || {};
 
     if (toolName === "Read") {
-      handleRead(toolInput, payload.cwd, cfg);
+      handleRead(toolInput, payload.cwd, payload.session_id, cfg);
+    } else if (toolName === "Grep") {
+      handleGrep(toolInput, cfg);
     } else if (toolName === "Bash") {
       handleBash(toolInput, cfg);
     }

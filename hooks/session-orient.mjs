@@ -1,7 +1,6 @@
 #!/usr/bin/env node
 // SessionStart hook: injects a compact, cache-friendly ~100-token project snapshot
-// so Claude starts every session already knowing branch, stack, and scripts without
-// wasting 3-5 discovery tool calls.
+// and detects fresh vs stale .claude-turbo-handoff.md files.
 
 import { execSync } from "node:child_process";
 import fs from "node:fs";
@@ -59,7 +58,7 @@ async function main() {
     if (cfg.sessionOrient?.enabled === false) return;
 
     const cwd = payload.cwd || process.cwd();
-    const lines = [`[claude-turbo orientation | dir: ${path.basename(cwd)}]`];
+    const lines = [`[claude-turbo v1.1 orientation | dir: ${path.basename(cwd)}]`];
 
     const branch = safeExec("git rev-parse --abbrev-ref HEAD", cwd);
     if (branch) {
@@ -74,11 +73,24 @@ async function main() {
 
     const handoffPath = path.join(cwd, ".claude-turbo-handoff.md");
     if (fs.existsSync(handoffPath)) {
-      lines.push("Handoff detected: .claude-turbo-handoff.md exists — read it first if continuing prior work.");
+      try {
+        const ageHours = (Date.now() - fs.statSync(handoffPath).mtimeMs) / 3600_000;
+        if (ageHours > 48) {
+          lines.push(
+            `Stale handoff detected: .claude-turbo-handoff.md is ${Math.round(ageHours)}h old — ignore if starting fresh or offer to delete/archive it.`
+          );
+        } else {
+          lines.push(
+            "Handoff detected: .claude-turbo-handoff.md exists — read it first if continuing prior work, and archive/remove it once all items are completed."
+          );
+        }
+      } catch {
+        lines.push("Handoff detected: .claude-turbo-handoff.md exists — read it first if continuing prior work.");
+      }
     }
 
     lines.push(
-      "Efficiency: Use code-lens (repo_map/file_outline/read_symbol/smart_search) before full Read; delegate broad searches to the `scout` subagent (Haiku)."
+      "Efficiency: Use code-lens (repo_map/file_outline/read_symbol/smart_search/impact_map) before full Read; delegate broad searches to `scout` (Haiku)."
     );
 
     process.stdout.write(lines.join("\n") + "\n");

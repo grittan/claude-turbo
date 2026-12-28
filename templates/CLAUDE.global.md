@@ -8,9 +8,9 @@
 - **Auto `/handoff` (ALWAYS ask before `/clear`)**: When context reaches ~60%+, after a major milestone, or before switching tasks, automatically save `.claude-turbo-handoff.md` via `/handoff` and **explicitly ask the user for confirmation before running `/clear`** (never assume or trigger `/clear` without asking first).
 
 ## 2. Navigate Cheaply & Isolate Heavy Work
-- Orient once with `code-lens` (`repo_map`, `smart_search`) instead of running repeated `ls`/`glob`/`Read` loops.
+- Orient once with `code-lens` (`repo_map`, `smart_search`) and trace callers with `impact_map` before refactoring shared code.
 - For files >150 lines, run `file_outline` first, then `read_symbol` or `Read(offset, limit)` on ONLY the needed symbol/range.
-- Never read lockfiles, minified bundles, build artifacts, or `node_modules` unless explicitly requested.
+- Never read lockfiles, minified bundles, build artifacts, or `node_modules` unless explicitly requested, and avoid re-reading unchanged files.
 - Offload broad codebase searches to `scout` (Haiku) and verbose test/lint suites to `verifier` (Haiku).
 
 ## 3. Execute Cleanly & Keep Output Lean
