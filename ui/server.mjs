@@ -16,6 +16,7 @@ import {
 } from "../lib/dashboard-actions.mjs";
 import { runDoctorChecks } from "../lib/doctor.mjs";
 import { optimizePrompt } from "../lib/prompt-optimizer.mjs";
+import { pushCommandToClaudeApp } from "../lib/push-to-claude.mjs";
 import { buildDashboardSnapshot } from "../lib/usage-scanner.mjs";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -163,7 +164,7 @@ export function startDashboardServer(options = {}) {
         sendJson(res, 200, {
           ok: true,
           service: "claude-turbo-ui",
-          version: "1.4.2",
+          version: "1.5.0",
           port: actualPort,
         });
         return;
@@ -232,6 +233,17 @@ export function startDashboardServer(options = {}) {
       if (req.method === "POST" && url.pathname === "/api/optimize-prompt") {
         const body = await readJsonBody(req);
         sendJson(res, 200, optimizePrompt(body.prompt || ""));
+        return;
+      }
+
+      if (req.method === "POST" && url.pathname === "/api/push-command") {
+        const body = await readJsonBody(req);
+        const result = pushCommandToClaudeApp(body.command, {
+          autoSubmit: Boolean(body.autoSubmit),
+          confirmClear: Boolean(body.confirmClear),
+          dryRun: Boolean(body.dryRun),
+        });
+        sendJson(res, result.statusCode || (result.ok ? 200 : 400), result);
         return;
       }
 

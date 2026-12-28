@@ -2,6 +2,18 @@
 
 All notable changes to **claude-turbo** are documented in this file.
 
+## [1.5.0] — 2026-12-28
+
+### Added
+- **1-Click Push Commands to the Claude App (`lib/push-to-claude.mjs`, `POST /api/push-command`, `turbo_push_command`, SEP-1865 `ui/message`)**:
+  - Clicking any command chip in the **`Push to Claude`** toolbar (`/clear`, `/compact`, `/plan-first`, `/smart-debug`, `/audit-diff`, `/handoff`, `/turbo-stats`) now pushes directly into the Claude App:
+    - Inside Claude Desktop's embedded MCP App: uses official SEP-1865 `ui/message` when available (with fallback to `turbo_push_command` / clipboard).
+    - From the standalone browser dashboard (`http://127.0.0.1:4319/`): brings the Claude Desktop window to the front and pastes the command straight into your prompt box (Windows Win32 + clipboard, macOS AppleScript, Linux `xdotool`/clipboard — zero external dependencies).
+  - **Optional `Paste Only` / `Auto-Send ↵` Toggle**: Defaults to safe `Paste Only` (review and press Enter) or toggle `Auto-Send ↵` for instant 1-click submission of non-`/clear` commands.
+  - **Built-in Security & `/clear` Safety Lock**: Strictly enforces a 7-command allowlist (`HTTP 400` on any non-allowlisted string), inherits `v1.4.2` CSRF/DNS-rebinding `403` protection, and always opens a confirmation modal before pushing `/clear`.
+
+---
+
 ## [1.4.2] — 2026-12-28
 
 ### Security & Hardening

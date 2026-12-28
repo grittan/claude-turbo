@@ -281,7 +281,7 @@ describe("MCP server code-lens & MCP App UI", () => {
     assert.ok(lines[0].result.capabilities.prompts, "must declare prompts capability for Claude Desktop + menu");
 
     const tools = lines[1].result.tools;
-    assert.equal(tools.length, 16);
+    assert.equal(tools.length, 17);
     assert.ok(tools.some((t) => t.name === "find_and_read"));
     assert.ok(tools.some((t) => t.name === "impact_map"));
     assert.ok(tools.some((t) => t.name === "read_batch"));
@@ -289,6 +289,7 @@ describe("MCP server code-lens & MCP App UI", () => {
     assert.ok(tools.some((t) => t.name === "turbo_run_doctor"));
     assert.ok(tools.some((t) => t.name === "turbo_set_mode"));
     assert.ok(tools.some((t) => t.name === "turbo_optimize_prompt"));
+    assert.ok(tools.some((t) => t.name === "turbo_push_command"));
     const showTool = tools.find((t) => t.name === "show_dashboard");
     assert.equal(showTool._meta.ui.resourceUri, "ui://claude-turbo/dashboard");
 
@@ -760,7 +761,7 @@ describe("usage-scanner & Web Dashboard UI server", () => {
       const snapRes = await fetch(`${url}/api/snapshot`);
       const snap = await snapRes.json();
       assert.equal(snap.hasRealData, true);
-      assert.equal(snap.version, "1.4.2");
+      assert.equal(snap.version, "1.5.0");
       assert.equal(snap.mode, "balanced");
       assert.ok(snap.plainSummary && typeof snap.plainSummary.text === "string");
       assert.ok(typeof snap.activeContext.estTurnsLeft === "number");
@@ -807,8 +808,42 @@ describe("usage-scanner & Web Dashboard UI server", () => {
       // Verify /api/doctor endpoint
       const docRes = await fetch(`${url}/api/doctor`);
       const doc = await docRes.json();
-      assert.equal(doc.version, "1.4.2");
+      assert.equal(doc.version, "1.5.0");
       assert.ok(Array.isArray(doc.checks) && doc.checks.length >= 6);
+
+      // Verify POST /api/push-command allowlist, /clear safety lock & CSRF rejection
+      const pushOk = await fetch(`${url}/api/push-command`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ command: "/handoff", autoSubmit: true, dryRun: true }),
+      });
+      assert.equal(pushOk.status, 200);
+      const pushOkBody = await pushOk.json();
+      assert.equal(pushOkBody.ok, true);
+      assert.equal(pushOkBody.submitted, true);
+
+      const pushClearLocked = await fetch(`${url}/api/push-command`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ command: "/clear", autoSubmit: true, confirmClear: false, dryRun: true }),
+      });
+      const clearLockedBody = await pushClearLocked.json();
+      assert.equal(clearLockedBody.ok, true);
+      assert.equal(clearLockedBody.submitted, false, "/clear must NEVER auto-submit without explicit confirmClear");
+
+      const pushBad = await fetch(`${url}/api/push-command`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ command: "rm -rf /", dryRun: true }),
+      });
+      assert.equal(pushBad.status, 400, "non-allowlisted command must be rejected with 400");
+
+      const pushCsrf = await fetch(`${url}/api/push-command`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json", Origin: "https://evil.example" },
+        body: JSON.stringify({ command: "/handoff", dryRun: true }),
+      });
+      assert.equal(pushCsrf.status, 403, "cross-origin push-command must be rejected with 403");
 
       // Verify HTTP CSRF & DNS-rebinding defenses (cross-origin POST & cross-site fetch blocked with 403)
       const csrfRes = await fetch(`${url}/api/settings`, {

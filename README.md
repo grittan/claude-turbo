@@ -8,9 +8,10 @@ Pure Node.js (`>=18`) — works natively on **Windows, macOS, and Linux** with n
 
 ---
 
-## ✨ Everything `claude-turbo` Does (v1.4)
+## ✨ Everything `claude-turbo` Does (v1.5)
 
-### 1. User-Friendly Live Cockpit, 1-Click Modes & Claude Desktop Integration
+### 1. User-Friendly Live Cockpit, 1-Click Push to Claude App & Modes
+- **1-Click Push Commands to the Claude App**: Click any command chip (`/clear`, `/compact`, `/plan-first`, `/smart-debug`, `/audit-diff`, `/handoff`, `/turbo-stats`) to bring Claude Desktop to the front and paste it directly into your prompt box (or send via SEP-1865 `ui/message` inside the embedded MCP App), with a `Paste Only` / `Auto-Send ↵` toggle, strict 7-command allowlist, and mandatory confirmation before `/clear`.
 - **Single-Row Cockpit, Live Claude Desktop Quota Sync & `~N Turns Left`**: Automatically syncs your real **5-hour & 7-day remaining quotas** directly from Claude Desktop (`plan-usage-history.json`) or Claude Code's `statusLine`, detects **1M extended-context models**, shows **30-Day Subscription Value** (`$X API-equiv · N× plan`) for Pro/Max vs USD caps for API, aligns daily charts to your **local timezone**, and includes **✨ Local Prompt Optimizer (`P`)**, **Quick Guide (`?`)**, and **1-Click Health Check (`Health`)**.
 - **1-Click Operating Modes (`🛡 Balanced` | `⚡ Max Savings` | `🪶 Gentle`)**: Tune all thresholds and guardrails together in one click from the UI, CLI (`node cli/turbo.mjs mode <name>`), or Claude Desktop's **`+`** menu.
 - **1-Click Launch Inside Claude Desktop's `+` Menu**: Exposes **6 native MCP Prompts** (`⚡ Open Claude Turbo Dashboard`, `⚡ Find & Read Symbol (1-Turn)`, `📊 Quick Token Stats & Quota Left`, `🤖 Run Smart Workflow`, `🔍 Trace Refactor Impact Map`, `🎛️ Switch Mode`) right inside Claude Desktop's `+` button.
@@ -103,7 +104,7 @@ Run `node cli/turbo.mjs benchmark` on any repo to measure your own savings:
 ## 🚀 Quick Start
 
 ### Option 1 — One-Click Installer (Recommended)
-Download **`claude-turbo-v1.4.2.zip`** from the [Releases page](https://github.com/grittan/claude-turbo/releases), extract it anywhere you'd like to keep it, and run:
+Download **`claude-turbo-v1.5.0.zip`** from the [Releases page](https://github.com/grittan/claude-turbo/releases), extract it anywhere you'd like to keep it, and run:
 
 - **Windows**: Double-click **`install.bat`** *(checks Node.js 18+, installs globally for Claude Code + Claude Desktop, runs health check, optionally adds Desktop shortcuts, and launches the live dashboard)*.
 - **macOS / Linux**:

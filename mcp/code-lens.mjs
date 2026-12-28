@@ -28,12 +28,13 @@ import {
 } from "../lib/dashboard-actions.mjs";
 import { runDoctorChecks } from "../lib/doctor.mjs";
 import { optimizePrompt } from "../lib/prompt-optimizer.mjs";
+import { pushCommandToClaudeApp } from "../lib/push-to-claude.mjs";
 import { checkSensitiveFilePath } from "../lib/secret-guard.mjs";
 import { buildDashboardSnapshot } from "../lib/usage-scanner.mjs";
 
 const SERVER_INFO = {
   name: "code-lens",
-  version: "1.4.2",
+  version: "1.5.0",
 };
 
 export const DASHBOARD_UI_URI = "ui://claude-turbo/dashboard";
@@ -269,6 +270,21 @@ const TOOLS = [
     },
     _meta: { ui: { visibility: ["app"] } },
   },
+  {
+    name: "turbo_push_command",
+    description: "Push an allowlisted Claude slash command into the Claude Desktop app from UI.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        command: { type: "string" },
+        autoSubmit: { type: "boolean" },
+        confirmClear: { type: "boolean" },
+        dryRun: { type: "boolean" },
+      },
+      required: ["command"],
+    },
+    _meta: { ui: { visibility: ["app"] } },
+  },
 ];
 
 function send(msg) {
@@ -331,6 +347,15 @@ function handleToolCall(name, args = {}) {
     if (name === "turbo_optimize_prompt") {
       const res = optimizePrompt(args.prompt || "");
       return { content: [{ type: "text", text: res.optimizedPrompt }], structuredContent: res };
+    }
+
+    if (name === "turbo_push_command") {
+      const res = pushCommandToClaudeApp(args.command, {
+        autoSubmit: Boolean(args.autoSubmit),
+        confirmClear: Boolean(args.confirmClear),
+        dryRun: Boolean(args.dryRun),
+      });
+      return { isError: !res.ok, content: [{ type: "text", text: res.message || res.error || "Done" }], structuredContent: res };
     }
 
     if (name === "repo_map") {

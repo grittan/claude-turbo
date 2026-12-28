@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>claude-turbo v1.4 — Token Usage &amp; Quota Cockpit</title>
+  <title>claude-turbo v1.5 — Token Usage &amp; Quota Cockpit</title>
   <style>
     :root {
       --bg: #0b0f17;
@@ -171,6 +171,17 @@
     }
     .cmd-chip:hover { border-color: var(--cyan); color: #fff; background: rgba(6, 182, 212, 0.14); }
     .cmd-chip.copied { border-color: var(--green); color: #34d399; background: rgba(16, 185, 129, 0.14); }
+    .cmd-chip.pushing { border-color: var(--violet); color: #c4b5fd; background: rgba(139, 92, 246, 0.16); }
+    .autosend-pill {
+      margin-left: auto;
+      display: inline-flex; align-items: center; gap: 5px;
+      font-size: 11px; font-weight: 600; padding: 4px 9px; border-radius: 7px;
+      cursor: pointer; user-select: none;
+      background: var(--surface); border: 1px solid var(--border); color: var(--muted);
+    }
+    .autosend-pill.on { border-color: rgba(6, 182, 212, 0.5); background: rgba(6, 182, 212, 0.14); color: #67e8f9; }
+    [data-theme="light"] .autosend-pill.on { color: #0284c7; }
+    .autosend-pill input { display: none; }
 
     /* Insights Strip */
     .insights-row {
@@ -605,7 +616,7 @@
         <div>
           <div class="brand-row">
             <h1>claude-turbo</h1>
-            <span class="ver-pill">v1.4</span>
+            <span class="ver-pill">v1.5</span>
             <span class="grade-pill" id="effGradePill" data-tip-title="Efficiency Score" data-tip="Live score (0-100) combining Prompt Cache Reuse, Haiku Subagent Routing, Active Shields, and Context Hygiene.">A+ · 96/100</span>
           </div>
           <p>Live Token Usage, Remaining Quota, Burn Forecast &amp; Efficiency Cockpit</p>
@@ -663,14 +674,18 @@
       </div>
 
       <div class="cmd-strip" id="cmdStrip">
-        <span class="cmd-strip-label">Claude Commands:</span>
-        <button type="button" class="cmd-chip" data-copy="/clear" data-tip-title="/clear — Reset Context to 0%" data-tip="Start a fresh session when switching to an unrelated task. Biggest single token saver in Claude Code.">/clear</button>
-        <button type="button" class="cmd-chip" data-copy="/compact" data-tip-title="/compact — Compress History" data-tip="Summarizes history around 50-60% context. claude-turbo preserves git state, decisions, and next steps automatically.">/compact</button>
-        <button type="button" class="cmd-chip" data-copy="/plan-first" data-tip-title="/plan-first — Plan Before Editing" data-tip="Maps impacted files via code-lens/impact_map and outputs a concise verified plan before touching multiple files.">/plan-first</button>
-        <button type="button" class="cmd-chip" data-copy="/smart-debug" data-tip-title="/smart-debug — Root-Cause Debugging" data-tip="Enforces a scientific reproduce-isolate-fix loop instead of token-burning trial-and-error edits.">/smart-debug</button>
-        <button type="button" class="cmd-chip" data-copy="/audit-diff" data-tip-title="/audit-diff — Isolated Code Review" data-tip="Reviews your current git diff and caller impact in a forked context without polluting your main chat.">/audit-diff</button>
-        <button type="button" class="cmd-chip" data-copy="/handoff" data-tip-title="/handoff — Zero-Loss Checkpoint" data-tip="Writes .claude-turbo-handoff.md and always asks for your permission before suggesting /clear.">/handoff</button>
-        <button type="button" class="cmd-chip" data-copy="/turbo-stats" data-tip-title="/turbo-stats — Open Dashboard in Claude" data-tip="Opens this interactive Claude Turbo cockpit inside Claude Desktop or prints a crisp terminal summary.">/turbo-stats</button>
+        <span class="cmd-strip-label" data-tip-title="1-Click Push to Claude App" data-tip="Clicking any command brings Claude Desktop to the front and pastes it straight into your Claude input box (or sends it directly inside the embedded Claude MCP App).">Push to Claude:</span>
+        <button type="button" class="cmd-chip" data-cmd="/clear" data-tip-title="Push /clear → Claude (Asks Confirmation)" data-tip="Resets session context to 0% for a fresh unrelated task. Always asks your confirmation first so you never clear accidentally.">/clear</button>
+        <button type="button" class="cmd-chip" data-cmd="/compact" data-tip-title="Push /compact → Claude" data-tip="Focuses Claude App and pastes /compact to compress history while preserving git state, decisions, and next steps.">/compact</button>
+        <button type="button" class="cmd-chip" data-cmd="/plan-first" data-tip-title="Push /plan-first → Claude" data-tip="Focuses Claude App and pastes /plan-first to map impacted files via code-lens/impact_map before multi-file edits.">/plan-first</button>
+        <button type="button" class="cmd-chip" data-cmd="/smart-debug" data-tip-title="Push /smart-debug → Claude" data-tip="Focuses Claude App and pastes /smart-debug for root-cause debugging instead of trial-and-error loops.">/smart-debug</button>
+        <button type="button" class="cmd-chip" data-cmd="/audit-diff" data-tip-title="Push /audit-diff → Claude" data-tip="Focuses Claude App and pastes /audit-diff to review your current git diff in an isolated forked context.">/audit-diff</button>
+        <button type="button" class="cmd-chip" data-cmd="/handoff" data-tip-title="Push /handoff → Claude" data-tip="Focuses Claude App and pastes /handoff to save .claude-turbo-handoff.md (Claude always asks before /clear).">/handoff</button>
+        <button type="button" class="cmd-chip" data-cmd="/turbo-stats" data-tip-title="Push /turbo-stats → Claude" data-tip="Focuses Claude App and pastes /turbo-stats to open this interactive cockpit or print live quota stats inside Claude.">/turbo-stats</button>
+        <label class="autosend-pill" id="autoSendPill" data-tip-title="Auto-Send on Click (↵)" data-tip="OFF (default): focuses Claude Desktop and pastes the command so you can review and press Enter. ON: pastes and automatically presses Enter (except /clear, which always confirms first).">
+          <input type="checkbox" id="autoSendChk" />
+          <span id="autoSendLabel">Paste Only</span>
+        </label>
       </div>
     </div>
 
@@ -991,8 +1006,9 @@
     <div class="modal" style="max-width: 540px;">
       <h2>⚡ Quick Guide to Claude Turbo</h2>
       <div class="guide-block">
-        <h3>1. Where to Launch Inside the Claude App</h3>
+        <h3>1. Where to Launch &amp; Push Commands to the Claude App</h3>
         <ul>
+          <li><strong>1-Click Push Commands</strong>: Click any command chip in the <strong>Push to Claude</strong> bar to bring Claude Desktop to the front and paste it straight into your prompt box (toggle <strong>Auto-Send ↵</strong> to submit automatically; <code>/clear</code> always asks first).</li>
           <li><strong>Claude Desktop — Chat tab</strong>: Click the <strong>+</strong> button next to the message box → <strong>Add from code-lens</strong> → <strong>⚡ Open Claude Turbo Dashboard</strong> (then click <strong>Pin PiP</strong> to float it while chatting).</li>
           <li><strong>Claude Desktop — Code tab / CLI</strong>: Type <code>/turbo-stats</code> or <code>/mcp__code-lens__claude-turbo-dashboard</code> in the prompt box.</li>
           <li><strong>Standalone Mini-HUD</strong>: Press <strong>M</strong> (or open <code>http://127.0.0.1:4319/?mini=1</code>) for a compact floating bar alongside Claude.</li>
@@ -1046,6 +1062,21 @@
     </div>
   </div>
 
+  <!-- Confirm /clear Safety Modal -->
+  <div class="modal-backdrop" id="clearConfirmModal">
+    <div class="modal" style="max-width: 440px;">
+      <h2>Confirm Pushing <code>/clear</code> to Claude</h2>
+      <p style="font-size:12.5px;color:var(--muted);margin-bottom:12px;">
+        <code>/clear</code> resets your active Claude session context to 0%. Tip: run <code>/handoff</code> first if you want to save a checkpoint before clearing.
+      </p>
+      <div class="modal-actions">
+        <button type="button" id="cancelClearBtn">Cancel</button>
+        <button type="button" id="pasteClearBtn" class="accent-soft">Paste Only (Safe)</button>
+        <button type="button" id="sendClearBtn" class="primary">Send /clear Now</button>
+      </div>
+    </div>
+  </div>
+
   <div class="toast" id="toast"></div>
 
   <div class="hover-tip" id="hoverTip" role="tooltip">
@@ -1069,6 +1100,7 @@
       displayMode: "inline",
       availableDisplayModes: [],
       compactMode: false,
+      autoSend: false,
     };
 
     // Toast notification
@@ -1958,16 +1990,110 @@
       if (!state.demoMode && snap?.activeContext) renderSnapshot(snap);
     });
 
-    // Click-to-copy for Claude Command chips
-    document.getElementById("cmdStrip").addEventListener("click", async (e) => {
+    // 1-Click Push to Claude App for Claude Command chips (with mandatory /clear confirmation)
+    const autoSendChk = document.getElementById("autoSendChk");
+    const autoSendPill = document.getElementById("autoSendPill");
+    const autoSendLabel = document.getElementById("autoSendLabel");
+    function syncAutoSendUi() {
+      autoSendChk.checked = state.autoSend;
+      autoSendPill.classList.toggle("on", state.autoSend);
+      autoSendLabel.textContent = state.autoSend ? "Auto-Send ↵" : "Paste Only";
+    }
+    try {
+      state.autoSend = localStorage.getItem("claude-turbo-autosend") === "1";
+    } catch {}
+    syncAutoSendUi();
+    autoSendChk.addEventListener("change", () => {
+      state.autoSend = autoSendChk.checked;
+      syncAutoSendUi();
+      try { localStorage.setItem("claude-turbo-autosend", state.autoSend ? "1" : "0"); } catch {}
+      showToast(state.autoSend ? "Auto-Send ON (non-/clear commands submit automatically)" : "Paste Only mode (review before pressing Enter)");
+    });
+
+    async function pushCommandToClaude(cmd, chip, { autoSubmit = state.autoSend, confirmClear = false } = {}) {
+      const prev = chip ? chip.textContent : cmd;
+      if (chip) {
+        chip.textContent = "Pushing…";
+        chip.classList.add("pushing");
+      }
+      try {
+        // 1. Inside embedded Claude Desktop MCP App: use official SEP-1865 ui/message directly!
+        if (IS_MCP_APP && state.mcpReady && state.hostCapabilities?.message) {
+          await mcpSendRequest("ui/message", {
+            role: "user",
+            content: [{ type: "text", text: cmd }],
+          });
+          if (chip) {
+            chip.classList.remove("pushing");
+            chip.classList.add("copied");
+            chip.textContent = "Sent ✓";
+            setTimeout(() => { chip.textContent = prev; chip.classList.remove("copied"); }, 1400);
+          }
+          showToast(`Sent ${cmd} directly into Claude!`);
+          return;
+        }
+
+        // 2. Standalone browser (or MCP host without ui/message): use secure allowlisted bridge
+        let res;
+        if (IS_MCP_APP && state.mcpReady) {
+          res = await mcpCallTool("turbo_push_command", { command: cmd, autoSubmit, confirmClear });
+        } else {
+          const r = await fetch("/api/push-command", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ command: cmd, autoSubmit, confirmClear }),
+          });
+          res = await r.json();
+        }
+
+        if (chip) {
+          chip.classList.remove("pushing");
+          chip.classList.add("copied");
+          chip.textContent = res?.submitted ? "Sent ✓" : res?.pushed ? "Pasted → Claude" : "Copied ✓";
+          setTimeout(() => { chip.textContent = prev; chip.classList.remove("copied"); }, 1600);
+        }
+        showToast(res?.message || res?.error || `Pushed ${cmd}`);
+      } catch {
+        const ok = await copyText(cmd);
+        if (chip) {
+          chip.classList.remove("pushing");
+          chip.classList.add("copied");
+          chip.textContent = ok ? "Copied " + cmd : "Type " + cmd;
+          setTimeout(() => { chip.textContent = prev; chip.classList.remove("copied"); }, 1400);
+        }
+        showToast(ok ? `Copied ${cmd} — paste into Claude` : `Type ${cmd} in Claude`);
+      }
+    }
+
+    const clearConfirmModal = document.getElementById("clearConfirmModal");
+    let pendingClearChip = null;
+
+    document.getElementById("cancelClearBtn").addEventListener("click", () => {
+      clearConfirmModal.classList.remove("open");
+      pendingClearChip = null;
+    });
+    document.getElementById("pasteClearBtn").addEventListener("click", () => {
+      clearConfirmModal.classList.remove("open");
+      pushCommandToClaude("/clear", pendingClearChip, { autoSubmit: false, confirmClear: false });
+      pendingClearChip = null;
+    });
+    document.getElementById("sendClearBtn").addEventListener("click", () => {
+      clearConfirmModal.classList.remove("open");
+      pushCommandToClaude("/clear", pendingClearChip, { autoSubmit: true, confirmClear: true });
+      pendingClearChip = null;
+    });
+
+    document.getElementById("cmdStrip").addEventListener("click", (e) => {
       const chip = e.target.closest(".cmd-chip");
       if (!chip) return;
-      const cmd = chip.dataset.copy;
-      const ok = await copyText(cmd);
-      const prev = chip.textContent;
-      chip.textContent = ok ? "Copied " + cmd : "Type " + cmd;
-      chip.classList.add("copied");
-      setTimeout(() => { chip.textContent = prev; chip.classList.remove("copied"); }, 1300);
+      const cmd = chip.dataset.cmd;
+      if (!cmd) return;
+      if (cmd === "/clear") {
+        pendingClearChip = chip;
+        clearConfirmModal.classList.add("open");
+        return;
+      }
+      pushCommandToClaude(cmd, chip, { autoSubmit: state.autoSend, confirmClear: false });
     });
 
     // Theme Switcher (auto-follows Claude Desktop host theme + manual toggle)
@@ -2090,6 +2216,7 @@
         doctorModal.classList.remove("open");
         guideModal.classList.remove("open");
         optModal.classList.remove("open");
+        clearConfirmModal.classList.remove("open");
         return;
       }
       if (["INPUT", "SELECT", "TEXTAREA"].includes(document.activeElement?.tagName)) return;
@@ -2206,7 +2333,7 @@
         try {
           const initRes = await mcpSendRequest("ui/initialize", {
             protocolVersion: "2026-01-26",
-            appInfo: { name: "claude-turbo", version: "1.4.2" },
+            appInfo: { name: "claude-turbo", version: "1.5.0" },
             appCapabilities: {
               availableDisplayModes: ["inline", "fullscreen", "pip"],
             },
