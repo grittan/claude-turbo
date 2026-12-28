@@ -18,6 +18,12 @@ All notable changes to **claude-turbo** are documented in this file.
   - **3rd Analytics Mix Tab — `Savings` (`Models | Projects | Savings`)**: Visual horizontal bar chart showing which shields saved the most tokens and how many times each fired.
   - **Clickable Expandable Session Inspector**: Click any row in Recent Sessions to expand exact Input, Cache Read, Cache Write, Output, Avg Tokens/Turn, and Duration inline.
 
+### Fixed
+- **Accurate 5-Hour Session Blocks, Cache-Weighted Quotas & Burn-Rate Pace (`lib/usage-scanner.mjs`, `ui/index.html`)**:
+  - Replaced naive sliding 5-hour lookback with Anthropic's true UTC-hour-floored 5-hour session blocks so already-reset blocks are never mixed into the active 5-hour quota and reset timers show the exact upcoming reset clock time (e.g. `Resets in 2h 14m (2:00 AM)`).
+  - Weighted prompt cache reads at `0.1×` (`billedEquivalentTokens`) consistently across 5-hour quota, 7-day quota, burn-rate `eff/hr` forecast, and `~N turns left` estimates (matching Anthropic's 90% prompt-cache discount instead of counting cached reads 1-for-1).
+  - Added Opus 4.5/5.x pricing (`$5/$25` vs legacy `$15/$75`) and automatic detection of extended `1M` context windows configured in `~/.claude/settings.json`.
+
 ### Improved
 - **~40% Leaner Per-Turn Overhead**: Tightened LLM-visible MCP tool descriptions in `mcp/code-lens.mjs` and global instructions in `templates/CLAUDE.global.md` to save tokens on every single turn without dropping any rule or feature.
 - **Faster Hooks & Tighter Large-File Previews**:

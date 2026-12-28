@@ -948,11 +948,11 @@
     <div class="modal">
       <h2>Configure Token Limits &amp; Budget</h2>
       <div class="field">
-        <label>5-Hour Rolling Token Estimate</label>
+        <label>5-Hour Effective Token Limit (cache reads weighted 0.1×)</label>
         <input type="number" id="inFiveHour" min="10000" step="100000" />
       </div>
       <div class="field">
-        <label>7-Day Token Estimate</label>
+        <label>7-Day Effective Token Limit (cache reads weighted 0.1×)</label>
         <input type="number" id="inSevenDay" min="100000" step="1000000" />
       </div>
       <div class="field">
@@ -1199,16 +1199,17 @@
     }
     function fmtUsd(n) { return "$" + (Number(n) || 0).toFixed(2); }
     function fmtCountdown(ms) {
-      if (!ms) return "No active window";
+      if (!ms) return "No active 5h block";
       const diff = ms - Date.now();
       if (diff <= 0) return "Resetting now";
       const totalMins = Math.floor(diff / 60_000);
       const secs = Math.floor((diff % 60_000) / 1000);
       const hrs = Math.floor(totalMins / 60);
       const mins = totalMins % 60;
+      const clock = new Date(ms).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
       if (hrs >= 24) return `Resets in ${Math.floor(hrs / 24)}d ${hrs % 24}h`;
-      if (hrs > 0) return `Resets in ${hrs}h ${mins}m`;
-      return `Resets in ${mins}m ${secs}s`;
+      if (hrs > 0) return `Resets in ${hrs}h ${mins}m (${clock})`;
+      return `Resets in ${mins}m ${secs}s (${clock})`;
     }
     function usageColor(usedPct) {
       if (usedPct >= 75) return "#ef4444";
@@ -1334,17 +1335,25 @@
       setRing("q5Ring", q5.remainingPercent, q5.usedPercent);
       document.getElementById("q5RemPct").textContent = `${Math.round(q5.remainingPercent)}%`;
       document.getElementById("q5RemTokens").innerHTML = `${fmtTok(q5.remainingTokensEst)} left${q5.estTurnsLeft != null ? ` <span class="turns-pill" data-tip-title="Estimated 5h Quota Turns" data-tip="Approximate Claude turns remaining in your current 5-hour rolling window at your recent average turn size.">~${q5.estTurnsLeft} turns</span>` : ""}`;
-      document.getElementById("q5UsedLine").innerHTML = `Used: <strong>${fmtTok(q5.usedTokens)}</strong> / ${fmtTok(q5.limitTokens)} · ${snap.windows.fiveHour.turns} turns`;
+      const q5UsedEl = document.getElementById("q5UsedLine");
+      q5UsedEl.innerHTML = `Used: <strong>${fmtTok(q5.usedTokens)} eff</strong> / ${fmtTok(q5.limitTokens)} · ${snap.windows.fiveHour.turns} turns`;
+      if (q5.rawTokens != null && q5.rawTokens !== q5.usedTokens) {
+        q5UsedEl.setAttribute("data-tip-title", "Cache-Weighted Effective Tokens");
+        q5UsedEl.setAttribute(
+          "data-tip",
+          `Effective tokens weight prompt cache reads at 0.1x to reflect Anthropic's 90% cache discount. Total raw tokens in this 5h block (incl. cache reads): ${fmtTok(q5.rawTokens)}.`
+        );
+      }
       document.getElementById("q5ResetLine").innerHTML = `Window: <strong id="q5CountdownVal">${fmtCountdown(q5.resetsAtMs)}</strong>`;
 
       const br = snap.burnRate || { status: "idle", tokensPerHour: 0, message: "Idle" };
       const paceEl = document.getElementById("q5PaceLine");
       paceEl.className = "pace-line " + (br.status || "idle");
-      paceEl.textContent = br.tokensPerHour > 0 ? `${fmtTok(br.tokensPerHour)}/hr · ${br.message}` : br.message;
+      paceEl.textContent = br.tokensPerHour > 0 ? `${fmtTok(br.tokensPerHour)} eff/hr · ${br.message}` : br.message;
 
       const q5Badge = document.getElementById("q5SourceBadge");
       q5Badge.className = q5.source === "claude-live" ? "badge green" : "badge cyan";
-      q5Badge.textContent = q5.source === "claude-live" ? "Live Rate Limit" : "Plan Estimate";
+      q5Badge.textContent = q5.source === "claude-live" ? "Live Rate Limit" : "5h Block Est.";
 
       // 3. 7-Day & Monthly Budget
       const q7 = snap.quotas.sevenDay;
@@ -1352,7 +1361,7 @@
       const q7Bar = document.getElementById("q7Bar");
       q7Bar.style.width = `${Math.min(100, q7.usedPercent)}%`;
       q7Bar.style.background = usageColor(q7.usedPercent);
-      document.getElementById("q7UsedText").textContent = `${fmtTok(q7.usedTokens)} used`;
+      document.getElementById("q7UsedText").textContent = `${fmtTok(q7.usedTokens)} eff used`;
       document.getElementById("q7LeftText").textContent = `${fmtTok(q7.remainingTokensEst)} left`;
 
       const mb = snap.quotas.monthlyBudget;

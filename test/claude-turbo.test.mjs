@@ -9,7 +9,7 @@ import { buildGitBrief, buildImpactMap, buildRepoMap, extractOutline, findAndRea
 import { PLUGIN_ROOT, readTotals } from "../lib/config.mjs";
 import { formatProjectMemoryLine, readProjectMemory, recordVerifiedCommand } from "../lib/project-memory.mjs";
 import { optimizePrompt } from "../lib/prompt-optimizer.mjs";
-import { buildDashboardSnapshot, clearTranscriptCache, scanClaudeTranscripts } from "../lib/usage-scanner.mjs";
+import { buildDashboardSnapshot, clearTranscriptCache, findActiveFiveHourBlock, scanClaudeTranscripts } from "../lib/usage-scanner.mjs";
 import { startDashboardServer } from "../ui/server.mjs";
 
 let tmpRoot;
@@ -623,6 +623,23 @@ describe("usage-scanner & Web Dashboard UI server", () => {
     assert.equal(scan.records.length, 2, "should deduplicate req-1");
     assert.equal(scan.records.find((r) => r.key === "req-1").outputTokens, 450);
 
+    // Verify 5-hour session block isolation (old reset block must NOT mix into current active block)
+    const HOUR = 3600_000;
+    const baseMs = Date.UTC(2026, 5, 1, 14, 30, 0); // 14:30 UTC
+    const blockTest = findActiveFiveHourBlock(
+      [
+        { tsMs: Date.UTC(2026, 5, 1, 8, 15, 0), totalTokens: 500_000 },  // old block 08:00-13:00 (already reset!)
+        { tsMs: Date.UTC(2026, 5, 1, 12, 45, 0), totalTokens: 400_000 }, // still inside old block 08:00-13:00
+        { tsMs: Date.UTC(2026, 5, 1, 13, 10, 0), totalTokens: 100_000 }, // active block 13:00-18:00
+        { tsMs: Date.UTC(2026, 5, 1, 14, 20, 0), totalTokens: 120_000 }, // active block 13:00-18:00
+      ],
+      baseMs
+    );
+    assert.equal(blockTest.active, true);
+    assert.equal(blockTest.startMs, Date.UTC(2026, 5, 1, 13, 0, 0));
+    assert.equal(blockTest.endMs, Date.UTC(2026, 5, 1, 13, 0, 0) + 5 * HOUR);
+    assert.equal(blockTest.records.length, 2, "must exclude records from the already-reset 08:00-13:00 block");
+
     const prevStateEnv = process.env.CLAUDE_TURBO_STATE_DIR;
     process.env.CLAUDE_TURBO_STATE_DIR = path.join(tmpRoot, "ui-state");
 
@@ -644,6 +661,9 @@ describe("usage-scanner & Web Dashboard UI server", () => {
       assert.ok(typeof snap.savings.extraTurnsUnlocked === "number");
       assert.equal(snap.windows.today.turns, 2);
       assert.equal(snap.windows.today.outputTokens, 570);
+      assert.equal(snap.quotas.fiveHour.unit, "billed-equiv");
+      // req-1 (1200+450+2000+1800) + req-2 (500+120+0+400) = 6470 effective tokens (NOT 26,270 raw!)
+      assert.equal(snap.quotas.fiveHour.usedTokens, 6470);
       assert.ok(snap.burnRate && typeof snap.burnRate.tokensPerHour === "number");
       assert.ok(snap.efficiencyScore && snap.efficiencyScore.score >= 0 && snap.efficiencyScore.score <= 100);
       assert.ok(Array.isArray(snap.topProjects) && snap.topProjects.length === 1);
