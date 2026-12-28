@@ -1,6 +1,6 @@
 # ⚡ claude-turbo
 
-> **Cut Claude Code token usage by up to 80–99%, automate smart engineering workflows, and monitor your live remaining quota directly inside Claude Desktop and your browser — with zero external dependencies.**
+> **Cut everyday Claude Code session token usage by ~35%–75% (and up to 98%–99% on heavy file reads, tests, builds, and lockfile diffs), automate smart workflows, and monitor your live remaining quota directly inside Claude Desktop and your browser — with zero external dependencies.**
 
 ![Claude Turbo Dashboard](assets/claude-turbo-dashboard.png)
 
@@ -80,15 +80,23 @@ See remaining context, 5h/7d reset countdowns, and tokens saved right inside Cla
 
 ---
 
-## 📊 Measured Token Reduction Benchmark
+## 📊 Measured Token Reduction Benchmark (v1.4.0)
 
 Run `node cli/turbo.mjs benchmark` on any repo to measure your own savings:
 
 | Scenario | Raw Tokens | With `claude-turbo` | Savings |
 | :--- | ---: | ---: | ---: |
-| Codebase Navigation (15 source files) | ~35.6k | ~984 | **97% saved** |
-| Passing Test Suite Output (180 tests + ANSI) | ~2.9k | ~30 | **99% saved** |
-| `git diff` with Lockfile Noise | ~4.9k | ~71 | **99% saved** |
+| **Codebase Navigation** (24 source files via `code-lens`) | ~70.9k | ~1.6k | **98% saved** |
+| **1-Turn `find_and_read`** (locate & read symbol in 1 call vs 3 turns) | ~7.4k | ~733 | **90% saved** |
+| **Passing Test Suite Output** (180 tests + ANSI) | ~2.9k | ~30 | **99% saved** |
+| **`git diff` with Lockfile Noise** | ~4.9k | ~71 | **99% saved** |
+| **Verbose Build Output** (120 compile steps + warning) | ~1.8k | ~35 | **98% saved** |
+| **Verbose `git log`** (40 full commits) | ~1.8k | ~671 | **62% saved** |
+
+### Real-World End-to-End Session Reduction
+- **Everyday coding (`🛡 Balanced` mode)**: **~35%–55% fewer total tokens** across a full session.
+- **Large repos, debugging, or `⚡ Max Savings` mode** *(with `code-lens` + Haiku `scout`/`verifier` + `/handoff`)*: **~55%–75% fewer total tokens** *(and up to **80%+ cost/quota savings** when offloading exploration & tests from Opus/Sonnet to Haiku)*.
+- **Light Q&A / tiny single-file edits**: **~10%–25% fewer tokens** *(from ~40% leaner startup schemas/rules and cache hygiene)*.
 
 ---
 

@@ -6,7 +6,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { compressOutput } from "../lib/cmd-compress.mjs";
-import { buildRepoMap, extractOutline, formatOutline, readSymbolSlice } from "../lib/code-analyzer.mjs";
+import { buildRepoMap, extractOutline, findAndReadSymbols, formatOutline, readSymbolSlice } from "../lib/code-analyzer.mjs";
 import { PLUGIN_ROOT, estimateTokens, getStateDir, pruneStaleSessions, resetAllMetrics, rotateMetricsIfNeeded } from "../lib/config.mjs";
 import { applyModeAction } from "../lib/dashboard-actions.mjs";
 import { runDoctorChecks } from "../lib/doctor.mjs";
@@ -610,17 +610,60 @@ function cmdBenchmark(flags) {
   const diffCompTok = estimateTokens(compDiff.text);
   const diffReduction = Math.round(((diffRawTok - diffCompTok) / diffRawTok) * 100);
 
+  // 4. 1-Turn compound find_and_read on largest symbol
+  const farTarget = sampleSym || "main";
+  const farRes = findAndReadSymbols(targetDir, { query: farTarget, maxMatches: 1 });
+  const farRawTok = estimateTokens(farRes.rawChars);
+  const farCompTok = estimateTokens(farRes.compressedChars);
+  const farReduction = farRawTok > 0 ? Math.round(((farRawTok - farCompTok) / farRawTok) * 100) : 0;
+
+  // 5. Verbose build output (120 compile steps + warning)
+  const rawBuild = [
+    ...Array.from({ length: 120 }, (_, i) => `   Compiling workspace-crate-${i} v0.4.${i} (/repo/crates/c${i})`),
+    "warning: unused import in router.rs:14",
+    "    Finished release [optimized] target(s) in 18.42s",
+  ].join("\n");
+  const compBuild = compressOutput(rawBuild, { kind: "build", exitCode: 0 });
+  const buildRawTok = estimateTokens(rawBuild);
+  const buildCompTok = estimateTokens(compBuild.text);
+  const buildReduction = Math.round(((buildRawTok - buildCompTok) / buildRawTok) * 100);
+
+  // 6. Verbose git log (40 commits with headers & trailers)
+  const rawLog = Array.from(
+    { length: 40 },
+    (_, i) =>
+      `commit abcdef1234567890${i}\nAuthor: Dev <dev@example.com>\nDate: Mon Dec 27 10:00:00 2026 -0700\n\n    Improve caching and fix edge case #${i}\n\n    Signed-off-by: Dev <dev@example.com>\n`
+  ).join("\n");
+  const compLog = compressOutput(rawLog, { kind: "git-log", exitCode: 0 });
+  const logRawTok = estimateTokens(rawLog);
+  const logCompTok = estimateTokens(compLog.text);
+  const logReduction = Math.round(((logRawTok - logCompTok) / logRawTok) * 100);
+
   console.log(`1. Codebase Navigation (${sourceFiles.length} source files):`);
   console.log(`   Naive full reads            : ~${fmtTok(naiveReadTokens)} tokens`);
   console.log(`   code-lens (map+outline+sym) : ~${fmtTok(smartReadTokens)} tokens  ->  ${readReduction}% saved!\n`);
 
-  console.log("2. Passing Test Suite Output (180 tests + ANSI):");
+  if (farRawTok > 0) {
+    console.log(`2. 1-Turn find_and_read (symbol '${farTarget}'):`);
+    console.log(`   Full matched file           : ~${fmtTok(farRawTok)} tokens`);
+    console.log(`   code-lens find_and_read     : ~${fmtTok(farCompTok)} tokens  ->  ${farReduction}% saved (1 turn vs 3)!\n`);
+  }
+
+  console.log("3. Passing Test Suite Output (180 tests + ANSI):");
   console.log(`   Raw stdout                  : ~${fmtTok(testRawTok)} tokens`);
   console.log(`   claude-turbo compressed     : ~${fmtTok(testCompTok)} tokens  ->  ${testReduction}% saved!\n`);
 
-  console.log("3. Git Diff with Lockfile Noise:");
+  console.log("4. Git Diff with Lockfile Noise:");
   console.log(`   Raw git diff                : ~${fmtTok(diffRawTok)} tokens`);
-  console.log(`   claude-turbo compressed     : ~${fmtTok(diffCompTok)} tokens  ->  ${diffReduction}% saved!`);
+  console.log(`   claude-turbo compressed     : ~${fmtTok(diffCompTok)} tokens  ->  ${diffReduction}% saved!\n`);
+
+  console.log("5. Verbose Build Output (120 compile steps + warning):");
+  console.log(`   Raw build stdout            : ~${fmtTok(buildRawTok)} tokens`);
+  console.log(`   claude-turbo compressed     : ~${fmtTok(buildCompTok)} tokens  ->  ${buildReduction}% saved!\n`);
+
+  console.log("6. Verbose Git Log (40 commits):");
+  console.log(`   Raw git log                 : ~${fmtTok(logRawTok)} tokens`);
+  console.log(`   claude-turbo compressed     : ~${fmtTok(logCompTok)} tokens  ->  ${logReduction}% saved!`);
 }
 
 function openUrlInBrowser(url) {
