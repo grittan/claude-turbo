@@ -1123,6 +1123,7 @@
   </div>
 
   <script>
+    const UI_VERSION = "1.5.0";
     const CIRC = 2 * Math.PI * 44;
     const IS_MCP_APP = window.parent && window.parent !== window;
     let state = {
@@ -1323,6 +1324,15 @@
     }
 
     function renderSnapshot(snap) {
+      if (!IS_MCP_APP && !state.demoMode && snap?.version && snap.version !== UI_VERSION) {
+        try {
+          if (sessionStorage.getItem("claude-turbo-reloaded-ver") !== snap.version) {
+            sessionStorage.setItem("claude-turbo-reloaded-ver", snap.version);
+            window.location.reload();
+            return;
+          }
+        } catch {}
+      }
       state.snapshot = snap;
       document.getElementById("emptyBanner").classList.toggle("show", !snap.hasRealData && !state.demoMode);
 
