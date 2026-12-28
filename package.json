@@ -10,7 +10,7 @@
     "claude-turbo": "./cli/turbo.mjs"
   },
   "scripts": {
-    "test": "node --test test",
+    "test": "node --test",
     "doctor": "node cli/turbo.mjs doctor",
     "stats": "node cli/turbo.mjs stats",
     "benchmark": "node cli/turbo.mjs benchmark",
