@@ -8,7 +8,9 @@ import path from "node:path";
 import { compressOutput } from "../lib/cmd-compress.mjs";
 import { buildRepoMap, extractOutline, formatOutline, readSymbolSlice } from "../lib/code-analyzer.mjs";
 import { PLUGIN_ROOT, estimateTokens, getStateDir, pruneStaleSessions, resetAllMetrics, rotateMetricsIfNeeded } from "../lib/config.mjs";
+import { applyModeAction } from "../lib/dashboard-actions.mjs";
 import { runDoctorChecks } from "../lib/doctor.mjs";
+import { OPERATING_MODES } from "../lib/modes.mjs";
 import { buildDashboardSnapshot, getClaudeConfigDir } from "../lib/usage-scanner.mjs";
 import { startDashboardServer } from "../ui/server.mjs";
 
@@ -97,7 +99,7 @@ function buildResolvedHooks() {
     ],
     PreToolUse: [
       {
-        matcher: "Read|Bash|Grep",
+        matcher: "Read|Bash|Grep|Edit|Write",
         hooks: [{ type: "command", command: `node "${root}/hooks/pre-tool-guard.mjs"`, timeout: 10 }],
       },
     ],
@@ -428,6 +430,80 @@ function cmdDoctor(flags = {}) {
   if (!report.ok) process.exit(1);
 }
 
+function cmdMode(flags) {
+  const requested = flags._[0];
+  if (!requested) {
+    console.log("Available claude-turbo operating modes:\n");
+    for (const m of Object.values(OPERATING_MODES)) {
+      console.log(`  - ${m.id.padEnd(12)} : ${m.tagline}`);
+    }
+    console.log("\nUsage: node cli/turbo.mjs mode <balanced|max-savings|gentle>");
+    return;
+  }
+  const snap = applyModeAction(requested);
+  console.log(`✓ Switched claude-turbo mode to "${snap.mode}" (${OPERATING_MODES[snap.mode]?.tagline || ""})`);
+}
+
+function cmdInitProject(flags) {
+  const dir = path.resolve(flags._[0] || process.cwd());
+  const outPath = path.join(dir, "CLAUDE.md");
+  const pkgPath = path.join(dir, "package.json");
+  const stack = [];
+  const scripts = [];
+
+  if (fs.existsSync(pkgPath)) {
+    try {
+      const pkg = JSON.parse(fs.readFileSync(pkgPath, "utf8"));
+      stack.push(pkg.type === "module" ? "Node.js (ESM)" : "Node.js");
+      if (fs.existsSync(path.join(dir, "tsconfig.json"))) stack.push("TypeScript");
+      if (pkg.scripts) {
+        for (const [k, v] of Object.entries(pkg.scripts).slice(0, 8)) {
+          scripts.push(`- \`npm run ${k}\` — \`${String(v).slice(0, 80)}\``);
+        }
+      }
+    } catch {
+      stack.push("Node.js");
+    }
+  }
+  if (fs.existsSync(path.join(dir, "pyproject.toml")) || fs.existsSync(path.join(dir, "requirements.txt"))) stack.push("Python");
+  if (fs.existsSync(path.join(dir, "Cargo.toml"))) stack.push("Rust");
+  if (fs.existsSync(path.join(dir, "go.mod"))) stack.push("Go");
+
+  const topDirs = fs
+    .readdirSync(dir, { withFileTypes: true })
+    .filter((e) => e.isDirectory() && !["node_modules", ".git", "dist", "build", ".next", "coverage", "__pycache__", "target"].includes(e.name))
+    .map((e) => `\`${e.name}/\``)
+    .slice(0, 12);
+
+  const md = [
+    `# ${path.basename(dir)} — Project Guide for Claude`,
+    "",
+    "## Stack & Layout",
+    `- **Stack**: ${stack.length ? stack.join(", ") : "General"}`,
+    topDirs.length ? `- **Key Directories**: ${topDirs.join(", ")}` : "- **Key Directories**: root",
+    "",
+    scripts.length ? "## Common Commands\n" + scripts.join("\n") : "## Common Commands\n- *(Add your primary test, lint, and build commands here)*",
+    "",
+    "## Working Conventions",
+    "- Orient with `code-lens` (`repo_map`, `file_outline`, `read_batch`, `impact_map`) before reading full files.",
+    "- Run the narrowest relevant test before running the full test suite.",
+    "- Keep changes minimal, tested, and free of hardcoded credentials.",
+    "",
+  ].join("\n");
+
+  if (flags["dry-run"]) {
+    console.log(`Dry run — would write ${outPath}:\n\n${md}`);
+    return;
+  }
+  if (fs.existsSync(outPath) && !flags.force) {
+    console.log(`CLAUDE.md already exists at ${outPath}. Re-run with --force to overwrite (a backup will be created).`);
+    return;
+  }
+  if (fs.existsSync(outPath)) backupFile(outPath, false);
+  fs.writeFileSync(outPath, md, "utf8");
+  console.log(`✓ Generated lean project guide at ${outPath}`);
+}
+
 function cmdClean() {
   const prunedSessions = pruneStaleSessions(7);
   const rotated = rotateMetricsIfNeeded();
@@ -575,6 +651,8 @@ Usage:
 Commands:
   ui [--port 4319] [--open]       Launch the live Token Usage & Remaining-Quota Web Dashboard
   stats [--json] [--reset]        Print current usage, remaining quota, and tokens saved
+  mode [balanced|max-savings|gentle] Switch 1-click token-saving & guardrail preset
+  init-project [dir] [--force]    Generate a lean, cache-friendly CLAUDE.md for any repo
   install [--global]              Install hooks, code-lens MCP, subagents, skills, statusLine & CLAUDE.md
   install --project <dir>         Install into a single project instead of ~/.claude
           [--dry-run]             Preview install/uninstall without writing files
@@ -596,6 +674,8 @@ async function main() {
   if (sub === "install") return cmdInstall(flags);
   if (sub === "uninstall") return cmdUninstall(flags);
   if (sub === "stats") return cmdStats(flags);
+  if (sub === "mode") return cmdMode(flags);
+  if (sub === "init-project") return cmdInitProject(flags);
   if (sub === "doctor") return cmdDoctor(flags);
   if (sub === "clean") return cmdClean();
   if (sub === "benchmark") return cmdBenchmark(flags);

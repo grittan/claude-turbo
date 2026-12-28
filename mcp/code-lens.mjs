@@ -18,6 +18,7 @@ import {
 } from "../lib/code-analyzer.mjs";
 import { PLUGIN_ROOT, estimateTokens, recordMetric } from "../lib/config.mjs";
 import {
+  applyModeAction,
   buildDemoSnapshot,
   formatSnapshotTextSummary,
   resetMetricsAction,
@@ -29,7 +30,7 @@ import { buildDashboardSnapshot } from "../lib/usage-scanner.mjs";
 
 const SERVER_INFO = {
   name: "code-lens",
-  version: "1.2.0",
+  version: "1.3.0",
 };
 
 export const DASHBOARD_UI_URI = "ui://claude-turbo/dashboard";
@@ -210,6 +211,7 @@ const TOOLS = [
         duplicateReadGuard: { type: "boolean" },
         grepGuard: { type: "boolean" },
         bashCompression: { type: "boolean" },
+        secretGuard: { type: "boolean" },
         contextMonitor: { type: "boolean" },
         sessionOrient: { type: "boolean" },
         autoWorkflows: { type: "boolean" },
@@ -233,6 +235,18 @@ const TOOLS = [
     name: "turbo_run_doctor",
     description: "Run claude-turbo setup health checks from the UI.",
     inputSchema: { type: "object", properties: {} },
+    _meta: { ui: { visibility: ["app"] } },
+  },
+  {
+    name: "turbo_set_mode",
+    description: "Switch Claude Turbo operating mode preset (balanced, max-savings, gentle) from the UI.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        mode: { type: "string", enum: ["balanced", "max-savings", "gentle"] },
+      },
+      required: ["mode"],
+    },
     _meta: { ui: { visibility: ["app"] } },
   },
 ];
@@ -287,6 +301,11 @@ function handleToolCall(name, args = {}) {
     if (name === "turbo_run_doctor") {
       const report = runDoctorChecks({ skipSubprocess: true });
       return { content: [{ type: "text", text: `Doctor: ${report.passed}/${report.total} checks passed.` }], structuredContent: report };
+    }
+
+    if (name === "turbo_set_mode") {
+      const snap = applyModeAction(args.mode);
+      return { content: [{ type: "text", text: `Switched claude-turbo mode to ${snap.mode}.` }], structuredContent: snap };
     }
 
     if (name === "repo_map") {
@@ -454,6 +473,14 @@ const PROMPTS = [
       { name: "symbol", description: "Optional symbol name to trace.", required: false },
     ],
   },
+  {
+    name: "claude-turbo-mode",
+    title: "🎛️ Switch Mode (Balanced / Max Savings / Gentle)",
+    description: "Switch Claude Turbo's token-saving & guardrail intensity preset right from Claude's + menu.",
+    arguments: [
+      { name: "mode", description: "One of: balanced, max-savings, gentle (default: balanced).", required: false },
+    ],
+  },
 ];
 
 function handleGetPrompt(name, args = {}) {
@@ -515,6 +542,29 @@ function handleGetPrompt(name, args = {}) {
         },
       ],
     };
+  }
+  if (name === "claude-turbo-mode") {
+    const mode = String(args?.mode || "balanced").trim().toLowerCase();
+    try {
+      const snap = applyModeAction(mode);
+      return {
+        description: `Switched claude-turbo mode to ${snap.mode}.`,
+        messages: [
+          {
+            role: "user",
+            content: {
+              type: "text",
+              text: `I just switched claude-turbo to "${snap.mode}" mode. Call \`show_dashboard\` so I can see the updated shields and status.`,
+            },
+          },
+        ],
+      };
+    } catch (err) {
+      return {
+        description: "Mode selection help.",
+        messages: [{ role: "user", content: { type: "text", text: `Explain claude-turbo modes (balanced, max-savings, gentle). Error: ${err.message}` } }],
+      };
+    }
   }
   return null;
 }

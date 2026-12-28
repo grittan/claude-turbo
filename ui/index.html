@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>claude-turbo v1.2 — Token Usage &amp; Quota Cockpit</title>
+  <title>claude-turbo v1.3 — Token Usage &amp; Quota Cockpit</title>
   <style>
     :root {
       --bg: #0b0f17;
@@ -449,6 +449,60 @@
     [data-theme="light"] .grade-pill { color: #059669; }
     [data-theme="light"] .pace-line { color: #047857; }
     [data-theme="light"] .rule-pill.on { color: #047857; }
+
+    /* Plain-English At-a-Glance Banner + 1-Click Mode Selector */
+    .summary-strip {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      padding: 12px 16px;
+      border-radius: var(--radius);
+      margin-bottom: 14px;
+      background: linear-gradient(90deg, rgba(16, 185, 129, 0.1), rgba(6, 182, 212, 0.06));
+      border: 1px solid rgba(16, 185, 129, 0.3);
+      font-size: 13px;
+    }
+    .summary-strip.warn {
+      background: linear-gradient(90deg, rgba(245, 158, 11, 0.12), rgba(245, 158, 11, 0.04));
+      border-color: rgba(245, 158, 11, 0.38);
+    }
+    .summary-strip.danger {
+      background: linear-gradient(90deg, rgba(239, 68, 68, 0.14), rgba(239, 68, 68, 0.05));
+      border-color: rgba(239, 68, 68, 0.42);
+    }
+    .summary-strip.info {
+      background: linear-gradient(90deg, rgba(59, 130, 246, 0.1), rgba(139, 92, 246, 0.06));
+      border-color: rgba(59, 130, 246, 0.32);
+    }
+    .summary-text { flex: 1; min-width: 260px; font-weight: 500; color: var(--text); }
+    .mode-group {
+      display: inline-flex; align-items: center; gap: 4px;
+      background: var(--surface); border: 1px solid var(--border);
+      border-radius: 10px; padding: 3px;
+    }
+    .mode-btn {
+      border: none; background: transparent; color: var(--muted);
+      padding: 5px 10px; border-radius: 7px; font-size: 12px; font-weight: 600;
+    }
+    .mode-btn.active {
+      background: linear-gradient(135deg, rgba(6, 182, 212, 0.22), rgba(139, 92, 246, 0.22));
+      color: var(--text); border: 1px solid rgba(139, 92, 246, 0.45);
+    }
+    .guide-block {
+      padding: 10px 12px; border-radius: 10px; margin-bottom: 10px;
+      background: var(--surface-2); border: 1px solid var(--border); font-size: 12.5px;
+    }
+    .guide-block h3 { font-size: 12.5px; color: #38bdf8; margin-bottom: 5px; }
+    .guide-block ul { margin-left: 16px; color: var(--muted); }
+    .guide-block li { margin-bottom: 3px; }
+    .guide-block strong { color: var(--text); }
+    .footer-bar {
+      margin-top: 20px; padding-top: 12px; border-top: 1px solid var(--border);
+      display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 8px;
+      font-size: 11.5px; color: var(--dim);
+    }
     .hover-tip.visible { opacity: 1; transform: translateY(0); }
     .hover-tip-title { font-weight: 700; font-size: 12px; color: #67e8f9; margin-bottom: 3px; }
     .hover-tip-body { color: #cbd5e1; font-size: 11.5px; }
@@ -510,7 +564,7 @@
         <div>
           <div class="brand-row">
             <h1>claude-turbo</h1>
-            <span class="ver-pill">v1.2</span>
+            <span class="ver-pill">v1.3</span>
             <span class="grade-pill" id="effGradePill" data-tip-title="Efficiency Score" data-tip="Live score (0-100) combining Prompt Cache Reuse, Haiku Subagent Routing, Active Shields, and Context Hygiene.">A+ · 96/100</span>
           </div>
           <p>Live Token Usage, Remaining Quota, Burn Forecast &amp; Efficiency Cockpit</p>
@@ -527,6 +581,7 @@
         </select>
         <button id="budgetBtn" type="button" data-tip-title="Custom Quota Limits (L)" data-tip="Set custom 5-hour token limits, 7-day limits, monthly USD budget, and context window size. Shortcut: L">Custom Limits</button>
         <button id="doctorBtn" type="button" data-tip-title="Run Setup Health Check" data-tip="Verify hooks, MCP server (code-lens), Claude Desktop MCP App + menu prompts, and live statusLine right inside the UI.">Health</button>
+        <button id="guideBtn" type="button" data-tip-title="Quick Guide & Shortcuts (?)" data-tip="Plain-English guide to using Claude Turbo inside Claude Desktop, switching modes, and keyboard shortcuts. Shortcut: ?">Guide</button>
         <button id="copySummaryBtn" type="button" data-tip-title="Copy Sanitized Summary" data-tip="Copy a clean markdown summary of your usage, cache hit rate, Efficiency Score, and tokens saved (zero personal paths).">Copy Report</button>
         <button id="compactBtn" type="button" data-tip-title="Compact Mini-HUD (M)" data-tip="Collapse the cockpit into a single-row live token & quota bar — great inside Claude Desktop or side-by-side coding. Shortcut: M">Mini HUD</button>
         <button id="pipBtn" type="button" style="display:none;" data-tip-title="Pin Floating Mini-HUD (PiP)" data-tip="Float Claude Turbo as a Picture-in-Picture overlay inside Claude Desktop while you chat.">Pin PiP</button>
@@ -543,6 +598,16 @@
         Start a Claude Code session and your live metrics will stream in automatically.
       </div>
       <button class="primary" id="bannerDemoBtn" type="button" data-tip-title="Preview Sample Data" data-tip="Load realistic sample token usage, burn-rate forecast, and quota gauges.">Preview with Sample Data</button>
+    </div>
+
+    <!-- PLAIN-ENGLISH AT-A-GLANCE SUMMARY + 1-CLICK OPERATING MODE -->
+    <div class="summary-strip good" id="summaryStrip">
+      <div class="summary-text" id="summaryText">Loading your live token status…</div>
+      <div class="mode-group" id="modeGroup" data-tip-title="1-Click Operating Mode" data-tip="Switch all token-saving thresholds & guardrails together in one click: Balanced (recommended), Max Savings (tightest Pro diet), or Gentle (minimal guardrails).">
+        <button type="button" class="mode-btn active" data-mode="balanced" data-tip-title="🛡️ Balanced Mode (Recommended)" data-tip="Best all-around balance: outlines >400L files, Grep cap 50, secret & safety guard, auto-workflows with handoff at 60%.">🛡 Balanced</button>
+        <button type="button" class="mode-btn" data-mode="max-savings" data-tip-title="⚡ Max Savings Mode" data-tip="Aggressive token diet for tight Pro/5h limits: outlines >220L files, Grep cap 30, tighter output caps, earlier 50% handoff.">⚡ Max Savings</button>
+        <button type="button" class="mode-btn" data-mode="gentle" data-tip-title="🪶 Gentle Mode" data-tip="Hands-off mode: keeps secret safety, lockfile blocking & >750L outlines while turning off auto-workflow nudges.">🪶 Gentle</button>
+      </div>
     </div>
 
     <!-- SUBBAR: VIEW FOCUS TABS + CLAUDE COMMAND CHIPS -->
@@ -791,9 +856,13 @@
             <div><strong>Context Monitor</strong><small>Milestone compaction nudges</small></div>
             <label class="switch"><input type="checkbox" id="togMonitor" /><span class="slider"></span></label>
           </div>
-          <div class="toggle-row" data-tip-title="Session Auto-Orientation" data-tip="Injects a ~100-token branch, stack, scripts, and handoff-freshness snapshot at session start.">
-            <div><strong>Auto-Orient</strong><small>Branch, stack &amp; handoff check</small></div>
+          <div class="toggle-row" data-tip-title="Session Auto-Orientation" data-tip="Injects a ~100-token branch, stack, learned test/lint cmds, and handoff-freshness snapshot at session start.">
+            <div><strong>Auto-Orient</strong><small>Branch, stack &amp; learned cmds</small></div>
             <label class="switch"><input type="checkbox" id="togOrient" /><span class="slider"></span></label>
+          </div>
+          <div class="toggle-row" style="grid-column: 1 / -1;" data-tip-title="Secret &amp; Safety Guard (v1.3)" data-tip="Asks confirmation before reading .env/private keys, writing hardcoded API keys (AWS, GitHub, Anthropic, OpenAI, Stripe, PEM), or running destructive git/rm/curl-pipe commands.">
+            <div><strong>🔒 Secret &amp; Safety Guard</strong><small>Protects .env, API keys &amp; asks before destructive git/shell actions</small></div>
+            <label class="switch"><input type="checkbox" id="togSecret" /><span class="slider"></span></label>
           </div>
         </div>
 
@@ -822,6 +891,11 @@
         <div class="savings-chips" id="savingsByKind"></div>
         <div class="feed" id="savingsFeed"></div>
       </div>
+    </div>
+
+    <div class="footer-bar">
+      <span>🔒 100% local &amp; private — zero prompts, code, or usage metrics ever leave your computer.</span>
+      <span>Shortcuts: <strong>R</strong> Refresh · <strong>D</strong> Demo · <strong>M</strong> Mini HUD · <strong>T</strong> Theme · <strong>L</strong> Limits · <strong>?</strong> Guide</span>
     </div>
   </div>
 
@@ -863,6 +937,39 @@
       <div class="modal-actions">
         <button type="button" id="rerunDoctorBtn">Re-run Checks</button>
         <button type="button" class="primary" id="closeDoctorBtn">Close</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Quick Guide Modal -->
+  <div class="modal-backdrop" id="guideModal">
+    <div class="modal" style="max-width: 540px;">
+      <h2>⚡ Quick Guide to Claude Turbo</h2>
+      <div class="guide-block">
+        <h3>1. Launch Inside Claude Desktop (1 Click)</h3>
+        <ul>
+          <li>Click the <strong>+</strong> button next to Claude's chat box → <strong>Add from code-lens</strong> → <strong>⚡ Open Claude Turbo Dashboard</strong>.</li>
+          <li>Use <strong>Mini HUD</strong> (or <strong>Pin PiP</strong>) to keep a compact live quota bar floating while you work.</li>
+        </ul>
+      </div>
+      <div class="guide-block">
+        <h3>2. Pick an Operating Mode</h3>
+        <ul>
+          <li><strong>🛡 Balanced</strong>: Best default for everyday coding (saves tokens + protects secrets without getting in the way).</li>
+          <li><strong>⚡ Max Savings</strong>: Tighter outline/grep/output caps &amp; earlier 50% handoff to stretch Claude Pro 5h windows.</li>
+          <li><strong>🪶 Gentle</strong>: Minimal guardrails — keeps secret safety &amp; huge-file protection, disables workflow nudges.</li>
+        </ul>
+      </div>
+      <div class="guide-block">
+        <h3>3. Safety &amp; Control Guarantees</h3>
+        <ul>
+          <li><strong>Never clears silently</strong>: Auto <code>/handoff</code> saves a checkpoint and <strong>always asks</strong> before <code>/clear</code>.</li>
+          <li><strong>Secret &amp; Safety Guard</strong>: Asks confirmation on <code>.env</code>/key files, hardcoded API keys, and destructive git/shell commands.</li>
+          <li><strong>100% local</strong>: All parsing, caching, and dashboard telemetry stays strictly on your machine.</li>
+        </ul>
+      </div>
+      <div class="modal-actions">
+        <button type="button" class="primary" id="closeGuideBtn">Got It</button>
       </div>
     </div>
   </div>
@@ -1092,6 +1199,17 @@
         const badgeLabels = { pro: "Claude Pro", max5x: "Max 5x", max20x: "Max 20x", api: "API Budget" };
         document.getElementById("planBadge").textContent = badgeLabels[snap.budget.plan] || snap.budget.plan;
       }
+
+      // Plain-English At-a-Glance Summary & Active Mode
+      if (snap.plainSummary) {
+        const strip = document.getElementById("summaryStrip");
+        strip.className = "summary-strip " + (snap.plainSummary.tone || "good");
+        document.getElementById("summaryText").textContent = snap.plainSummary.text;
+      }
+      const activeMode = snap.mode || snap.config?.mode || "balanced";
+      document.querySelectorAll("#modeGroup .mode-btn").forEach((b) => {
+        b.classList.toggle("active", b.dataset.mode === activeMode);
+      });
 
       // Efficiency Score Grade Badge
       const eff = snap.efficiencyScore;
@@ -1361,6 +1479,7 @@
       document.getElementById("togBash").checked = cfg.bashCompression?.enabled !== false;
       document.getElementById("togMonitor").checked = cfg.contextMonitor?.enabled !== false;
       document.getElementById("togOrient").checked = cfg.sessionOrient?.enabled !== false;
+      document.getElementById("togSecret").checked = cfg.secretGuard?.enabled !== false;
 
       const auto = cfg.autoWorkflows || {};
       document.getElementById("togAuto").checked = auto.enabled !== false;
@@ -1443,6 +1562,14 @@
       if (IS_MCP_APP) return await mcpCallTool("turbo_update_budget", payload);
       const res = await fetch("/api/budget", {
         method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(payload),
+      });
+      return await res.json();
+    }
+
+    async function postModeChange(mode) {
+      if (IS_MCP_APP) return await mcpCallTool("turbo_set_mode", { mode });
+      const res = await fetch("/api/mode", {
+        method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ mode }),
       });
       return await res.json();
     }
@@ -1561,12 +1688,27 @@
       }
     }
 
+    document.getElementById("modeGroup").addEventListener("click", async (e) => {
+      const btn = e.target.closest(".mode-btn");
+      if (!btn) return;
+      const mode = btn.dataset.mode;
+      const snap = await postModeChange(mode);
+      showToast(`Switched to ${btn.textContent.trim()} mode`);
+      if (!state.demoMode && snap?.activeContext) renderSnapshot(snap);
+      else if (state.demoMode && state.snapshot) {
+        state.snapshot.mode = mode;
+        state.snapshot.config = snap?.config || state.snapshot.config;
+        renderSnapshot(state.snapshot);
+      }
+    });
+
     document.getElementById("togRead").addEventListener("change", (e) => saveToggle({ readGuard: e.target.checked }));
     document.getElementById("togDupRead").addEventListener("change", (e) => saveToggle({ duplicateReadGuard: e.target.checked }));
     document.getElementById("togGrep").addEventListener("change", (e) => saveToggle({ grepGuard: e.target.checked }));
     document.getElementById("togBash").addEventListener("change", (e) => saveToggle({ bashCompression: e.target.checked }));
     document.getElementById("togMonitor").addEventListener("change", (e) => saveToggle({ contextMonitor: e.target.checked }));
     document.getElementById("togOrient").addEventListener("change", (e) => saveToggle({ sessionOrient: e.target.checked }));
+    document.getElementById("togSecret").addEventListener("change", (e) => saveToggle({ secretGuard: e.target.checked }));
     document.getElementById("togAuto").addEventListener("change", (e) => saveToggle({ autoWorkflows: e.target.checked }));
 
     document.getElementById("chkPlan").addEventListener("change", (e) => saveToggle({ autoPlanFirst: e.target.checked }));
@@ -1676,14 +1818,20 @@
     document.getElementById("rerunDoctorBtn").addEventListener("click", runUiDoctor);
     document.getElementById("closeDoctorBtn").addEventListener("click", () => doctorModal.classList.remove("open"));
 
+    const guideModal = document.getElementById("guideModal");
+    document.getElementById("guideBtn").addEventListener("click", () => guideModal.classList.add("open"));
+    document.getElementById("closeGuideBtn").addEventListener("click", () => guideModal.classList.remove("open"));
+
     // Keyboard shortcuts (ignored when typing in inputs)
     document.addEventListener("keydown", (e) => {
       if (e.key === "Escape") {
         modal.classList.remove("open");
         doctorModal.classList.remove("open");
+        guideModal.classList.remove("open");
         return;
       }
       if (["INPUT", "SELECT", "TEXTAREA"].includes(document.activeElement?.tagName)) return;
+      if (e.key === "?") { guideModal.classList.toggle("open"); return; }
       const k = e.key.toLowerCase();
       if (k === "r") { fetchData(); showToast("Refreshed"); }
       else if (k === "d") { state.demoMode = !state.demoMode; fetchData(); }
@@ -1790,7 +1938,7 @@
         try {
           const initRes = await mcpSendRequest("ui/initialize", {
             protocolVersion: "2026-01-26",
-            appInfo: { name: "claude-turbo", version: "1.2.0" },
+            appInfo: { name: "claude-turbo", version: "1.3.0" },
             appCapabilities: {
               availableDisplayModes: ["inline", "fullscreen", "pip"],
             },

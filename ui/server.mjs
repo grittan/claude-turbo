@@ -8,6 +8,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { getStateDir } from "../lib/config.mjs";
 import {
+  applyModeAction,
   buildDemoSnapshot,
   resetMetricsAction,
   updateBudgetAction,
@@ -112,7 +113,7 @@ export function startDashboardServer(options = {}) {
         sendJson(res, 200, {
           ok: true,
           service: "claude-turbo-ui",
-          version: "1.2.0",
+          version: "1.3.0",
           port: typeof addr === "object" ? addr?.port : port,
         });
         return;
@@ -149,6 +150,14 @@ export function startDashboardServer(options = {}) {
       if (req.method === "POST" && url.pathname === "/api/budget") {
         const body = await readJsonBody(req);
         const snap = updateBudgetAction(body, { claudeDir });
+        sendJson(res, 200, snap);
+        broadcastSnapshot(snap);
+        return;
+      }
+
+      if (req.method === "POST" && url.pathname === "/api/mode") {
+        const body = await readJsonBody(req);
+        const snap = applyModeAction(body.mode, { claudeDir });
         sendJson(res, 200, snap);
         broadcastSnapshot(snap);
         return;

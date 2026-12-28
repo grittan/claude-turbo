@@ -1,10 +1,17 @@
 {
+  "mode": "balanced",
   "readGuard": {
     "enabled": true,
     "blockNoisyFiles": true,
     "outlineThresholdLines": 400,
     "outlineThresholdBytes": 28000,
     "previewLineLimit": 120
+  },
+  "secretGuard": {
+    "enabled": true,
+    "protectSensitiveFiles": true,
+    "scanWritesForSecrets": true,
+    "confirmDestructiveBash": true
   },
   "duplicateReadGuard": {
     "enabled": true,

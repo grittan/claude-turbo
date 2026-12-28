@@ -5,7 +5,7 @@
 // 2) Renders a crisp, color-coded one-line terminal HUD right inside Claude Code
 //    showing exact context used/left, rate-limit quota left + reset countdown, and tokens saved.
 
-import { readTotals } from "../lib/config.mjs";
+import { loadConfig, readTotals } from "../lib/config.mjs";
 import { writeLiveState } from "../lib/usage-scanner.mjs";
 
 async function readStdin() {
@@ -64,10 +64,16 @@ async function main() {
     const usedTokens = Math.round((usedPct / 100) * ctxSize);
     const leftTokens = Math.max(0, ctxSize - usedTokens);
 
+    const cfg = loadConfig();
+    const mode = cfg.mode || "balanced";
+    const modeIcon = mode === "max-savings" ? "⚡" : mode === "gentle" ? "🪶" : "🛡";
+    const handoffPct = cfg.autoWorkflows?.handoffContextPercent ?? 60;
+
     const parts = [];
-    parts.push(`\x1b[36m⚡ ${model}\x1b[0m`);
+    parts.push(`\x1b[36m${modeIcon} ${model}\x1b[0m`);
+    const handoffHint = usedPct >= handoffPct ? " \x1b[33m⚠ /handoff\x1b[0m" : "";
     parts.push(
-      `Ctx ${colorPct(usedPct, `${makeBar(usedPct)} ${Math.round(usedPct)}%`)} (\x1b[1m${fmtK(leftTokens)} left\x1b[0m)`
+      `Ctx ${colorPct(usedPct, `${makeBar(usedPct)} ${Math.round(usedPct)}%`)} (\x1b[1m${fmtK(leftTokens)} left\x1b[0m)${handoffHint}`
     );
 
     if (data.rate_limits?.five_hour) {

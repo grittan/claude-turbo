@@ -2,6 +2,27 @@
 
 All notable changes to **claude-turbo** are documented in this file.
 
+## [1.3.0] — 2026-12-27
+
+### Added
+- **Secret & Credential Leak Guard (`lib/secret-guard.mjs`)**:
+  - Politely asks confirmation (`ask`) before reading or modifying sensitive credential files (`.env`, `.env.local`, `.pem`, `.key`, `id_rsa`, `credentials.json`, `.ssh/`, `.aws/`) while allowing safe templates (`.env.example`, `.env.sample`) through cleanly.
+  - Scans `Edit` and `Write` payloads for high-confidence hardcoded live secrets (AWS Access Keys, Anthropic/OpenAI API keys, GitHub PATs, Stripe live keys, Slack tokens, Private Key blocks) and asks confirmation before writing.
+  - Expands Bash safety confirmations (`ask`) to cover `git clean -fd`, `git checkout -- .`, `curl ... | sh`, `iwr ... | iex`, and `DROP TABLE`/`DROP DATABASE`.
+- **1-Click Operating Modes (`lib/modes.mjs`, `POST /api/mode`, `cli/turbo.mjs mode`, Claude Desktop `+` menu)**:
+  - **🛡 Balanced** (recommended default), **⚡ Max Savings** (tighter outline/grep/output caps & 50% handoff for tight Pro limits), and **🪶 Gentle** (minimal guardrails — keeps safety & huge-file outlines, disables auto-workflow nudges).
+  - Switchable with 1 click in the Dashboard UI, via `node cli/turbo.mjs mode <name>`, or directly from Claude Desktop's `+` menu (`🎛️ Switch Mode`).
+- **Plain-English "At a Glance" Status Banner & Built-In Quick Guide Modal (`Guide` / `?`)**:
+  - Summarizes active context, 5-hour quota, burn pace, and savings in one clear human sentence right at the top of the UI.
+  - Adds a clean 3-section Quick Guide modal and local-privacy footer inside the UI so first-time users know how everything works in seconds.
+- **Per-Repo `CLAUDE.md` Generator (`node cli/turbo.mjs init-project [dir]`)**: Scans any codebase's stack, scripts, and directories to generate a lean, cache-friendly project `CLAUDE.md`.
+- **Smarter `code-lens` & Live Terminal HUD**:
+  - `smart_search` now ranks symbol definitions (`[def]`) ahead of call sites.
+  - `repo_map` and `git_brief` automatically include learned verified test/lint/build commands from `project-memory.mjs` so Claude Desktop gets instant project orientation too.
+  - Live terminal `statusLine` now displays the active mode icon (`🛡`/`⚡`/`🪶`) and a `⚠ /handoff` indicator when context reaches your configured threshold.
+
+---
+
 ## [1.2.0] — 2026-12-27
 
 ### Added

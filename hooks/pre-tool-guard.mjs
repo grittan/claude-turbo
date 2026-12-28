@@ -13,6 +13,7 @@ import { classifyCommand } from "../lib/cmd-compress.mjs";
 import { extractOutline, formatOutline } from "../lib/code-analyzer.mjs";
 import { PLUGIN_ROOT, estimateTokens, getStateDir, loadConfig, recordMetric } from "../lib/config.mjs";
 import { isNoisyFile } from "../lib/ignore.mjs";
+import { checkDangerousBashCommand, checkSensitiveFilePath, scanTextForSecrets } from "../lib/secret-guard.mjs";
 
 async function readStdin() {
   const chunks = [];
@@ -53,10 +54,26 @@ function saveReadHistory(file, map) {
 function handleRead(toolInput, cwd, sessionId, cfg) {
   const guard = cfg.readGuard || {};
   const dupGuard = cfg.duplicateReadGuard || {};
-  if (guard.enabled === false && dupGuard.enabled === false) return;
+  const secGuard = cfg.secretGuard || {};
 
   const filePath = toolInput?.file_path;
   if (!filePath || typeof filePath !== "string") return;
+
+  // 0. Sensitive file protection (.env, private keys, credentials) — politely asks confirmation
+  if (secGuard.enabled !== false && secGuard.protectSensitiveFiles !== false) {
+    const sens = checkSensitiveFilePath(filePath);
+    if (sens.sensitive) {
+      respond({
+        hookEventName: "PreToolUse",
+        permissionDecision: "ask",
+        permissionDecisionReason:
+          `[claude-turbo secret guard] Confirm reading ${sens.reason} into model context (tip: use .env.example or pass only needed variable names).`,
+      });
+      return;
+    }
+  }
+
+  if (guard.enabled === false && dupGuard.enabled === false) return;
 
   // Respect targeted reads: if Claude explicitly gave offset or limit, pass through untouched.
   if (toolInput.offset !== undefined || toolInput.limit !== undefined) return;
@@ -244,31 +261,56 @@ function handleGrep(toolInput, cfg) {
   });
 }
 
+function handleEditOrWrite(toolName, toolInput, cfg) {
+  const secGuard = cfg.secretGuard || {};
+  if (secGuard.enabled === false) return;
+
+  const filePath = toolInput?.file_path;
+  if (secGuard.protectSensitiveFiles !== false && typeof filePath === "string") {
+    const sens = checkSensitiveFilePath(filePath);
+    if (sens.sensitive) {
+      respond({
+        hookEventName: "PreToolUse",
+        permissionDecision: "ask",
+        permissionDecisionReason:
+          `[claude-turbo secret guard] Confirm modifying ${sens.reason} with ${toolName}.`,
+      });
+      return;
+    }
+  }
+
+  if (secGuard.scanWritesForSecrets !== false) {
+    const textToScan = toolName === "Write" ? toolInput?.content : toolInput?.new_string;
+    const found = scanTextForSecrets(textToScan);
+    if (found.length > 0) {
+      respond({
+        hookEventName: "PreToolUse",
+        permissionDecision: "ask",
+        permissionDecisionReason:
+          `[claude-turbo secret guard] Detected potential hardcoded secret (${found.join(", ")}) in ${path.basename(String(filePath || "file"))}. ` +
+          `Confirm if intentional, or use an environment variable instead.`,
+      });
+    }
+  }
+}
+
 function handleBash(toolInput, cwd, cfg) {
   const command = toolInput?.command;
   if (!command || typeof command !== "string") return;
   const trimmed = command.trim();
 
-  // 1. Catastrophic command safety guard (never breaks normal work; only blocks obvious disasters or asks confirmation)
-  if (/^rm\s+-[a-z]*r[a-z]*f[a-z]*\s+(?:\/|~|\$HOME|\/\*)\s*$/i.test(trimmed)) {
-    respond({
-      hookEventName: "PreToolUse",
-      permissionDecision: "deny",
-      permissionDecisionReason: "[claude-turbo safety] Blocked destructive root/home recursive delete.",
-    });
-    return;
-  }
-  if (
-    /^git\s+push\s+.*(?:--force(?!-with-lease)|-f\b).*\b(?:main|master)\b/i.test(trimmed) ||
-    /^git\s+reset\s+--hard\b/i.test(trimmed)
-  ) {
-    respond({
-      hookEventName: "PreToolUse",
-      permissionDecision: "ask",
-      permissionDecisionReason:
-        "[claude-turbo safety] Destructive git operation detected — asking user confirmation first (tip: prefer --force-with-lease).",
-    });
-    return;
+  // 1. Destructive / unsafe command guard (asks confirmation on reversible/risky ops; hard denies only root/home wipes)
+  const secGuard = cfg.secretGuard || {};
+  if (secGuard.enabled !== false && secGuard.confirmDestructiveBash !== false) {
+    const danger = checkDangerousBashCommand(trimmed);
+    if (danger.action === "deny" || danger.action === "ask") {
+      respond({
+        hookEventName: "PreToolUse",
+        permissionDecision: danger.action,
+        permissionDecisionReason: `[claude-turbo safety] ${danger.reason}`,
+      });
+      return;
+    }
   }
 
   // 2. Standalone single-file cat/type dump guard (ONLY simple non-piped/non-redirected dumps on noisy or >500-line files)
@@ -349,6 +391,8 @@ async function main() {
       handleRead(toolInput, payload.cwd, payload.session_id, cfg);
     } else if (toolName === "Grep") {
       handleGrep(toolInput, cfg);
+    } else if (toolName === "Edit" || toolName === "Write") {
+      handleEditOrWrite(toolName, toolInput, cfg);
     } else if (toolName === "Bash") {
       handleBash(toolInput, payload.cwd, cfg);
     }
