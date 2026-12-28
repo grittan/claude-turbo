@@ -463,11 +463,19 @@
 
     /* Global Floating Hover Tooltip */
     .hover-tip {
-      position: fixed; z-index: 9999; pointer-events: none; max-width: 300px;
-      padding: 9px 12px; border-radius: 10px; background: var(--tip-bg);
-      border: 1px solid var(--tip-border); box-shadow: 0 12px 30px rgba(0,0,0,0.45);
-      color: #e6edf7; font-size: 12px; line-height: 1.45;
+      position: fixed; z-index: 9999; pointer-events: none; max-width: 330px;
+      padding: 10px 13px; border-radius: 11px; background: var(--tip-bg);
+      border: 1px solid var(--tip-border); box-shadow: 0 14px 34px rgba(0,0,0,0.5);
+      color: #e6edf7; font-size: 12px; line-height: 1.48;
       opacity: 0; transform: translateY(4px); transition: opacity 0.12s ease, transform 0.12s ease;
+    }
+    .hover-tip-when {
+      margin-top: 6px; padding-top: 6px; border-top: 1px solid rgba(148, 163, 184, 0.2);
+      color: #94a3b8; font-size: 11px;
+    }
+    .hover-tip-when strong { color: #e2e8f0; }
+    .hover-tip-action {
+      margin-top: 5px; font-size: 11px; font-weight: 600; color: #34d399;
     }
 
     /* Efficiency Grade Pill & Savings Breakdown Chips */
@@ -674,15 +682,43 @@
       </div>
 
       <div class="cmd-strip" id="cmdStrip">
-        <span class="cmd-strip-label" data-tip-title="1-Click Push to Claude App" data-tip="Clicking any command brings Claude Desktop to the front and pastes it straight into your Claude input box (or sends it directly inside the embedded Claude MCP App).">Push to Claude:</span>
-        <button type="button" class="cmd-chip" data-cmd="/clear" data-tip-title="Push /clear → Claude (Asks Confirmation)" data-tip="Resets session context to 0% for a fresh unrelated task. Always asks your confirmation first so you never clear accidentally.">/clear</button>
-        <button type="button" class="cmd-chip" data-cmd="/compact" data-tip-title="Push /compact → Claude" data-tip="Focuses Claude App and pastes /compact to compress history while preserving git state, decisions, and next steps.">/compact</button>
-        <button type="button" class="cmd-chip" data-cmd="/plan-first" data-tip-title="Push /plan-first → Claude" data-tip="Focuses Claude App and pastes /plan-first to map impacted files via code-lens/impact_map before multi-file edits.">/plan-first</button>
-        <button type="button" class="cmd-chip" data-cmd="/smart-debug" data-tip-title="Push /smart-debug → Claude" data-tip="Focuses Claude App and pastes /smart-debug for root-cause debugging instead of trial-and-error loops.">/smart-debug</button>
-        <button type="button" class="cmd-chip" data-cmd="/audit-diff" data-tip-title="Push /audit-diff → Claude" data-tip="Focuses Claude App and pastes /audit-diff to review your current git diff in an isolated forked context.">/audit-diff</button>
-        <button type="button" class="cmd-chip" data-cmd="/handoff" data-tip-title="Push /handoff → Claude" data-tip="Focuses Claude App and pastes /handoff to save .claude-turbo-handoff.md (Claude always asks before /clear).">/handoff</button>
-        <button type="button" class="cmd-chip" data-cmd="/turbo-stats" data-tip-title="Push /turbo-stats → Claude" data-tip="Focuses Claude App and pastes /turbo-stats to open this interactive cockpit or print live quota stats inside Claude.">/turbo-stats</button>
-        <label class="autosend-pill" id="autoSendPill" data-tip-title="Auto-Send on Click (↵)" data-tip="OFF (default): focuses Claude Desktop and pastes the command so you can review and press Enter. ON: pastes and automatically presses Enter (except /clear, which always confirms first).">
+        <span class="cmd-strip-label" data-tip-title="1-Click Push to Claude App" data-tip="Hover any command to see what it does. Clicking brings Claude Desktop to the front and pushes that command straight into your Claude prompt box (or sends via MCP inside Claude).">Push to Claude:</span>
+        <button type="button" class="cmd-chip" data-cmd="/clear"
+          data-tip-title="/clear — Start a Fresh Chat (0% Context)"
+          data-tip="Wipes the current conversation history back to 0% tokens so Claude stops re-reading old messages on every turn. The single biggest token saver when moving on."
+          data-tip-when="Switching to a brand-new or unrelated task (run /handoff first if you want a summary)."
+          data-tip-action="Click → Opens safety confirmation before clearing">/clear</button>
+        <button type="button" class="cmd-chip" data-cmd="/compact"
+          data-tip-title="/compact — Shrink Conversation History"
+          data-tip="Summarizes your chat so far into a compact memory while keeping your git branch, changed files, decisions, and next steps intact — frees up context without starting over."
+          data-tip-when="Context hits ~50–70% and you want to keep working on the same task."
+          data-tip-action="push">/compact</button>
+        <button type="button" class="cmd-chip" data-cmd="/plan-first"
+          data-tip-title="/plan-first — Plan Changes Before Editing"
+          data-tip="Tells Claude to inspect only the relevant files and give you a short step-by-step plan BEFORE modifying code — prevents wrong turns, broken edits, and wasted rework tokens."
+          data-tip-when="Starting a new feature, refactor, or any task touching 2+ files."
+          data-tip-action="push">/plan-first</button>
+        <button type="button" class="cmd-chip" data-cmd="/smart-debug"
+          data-tip-title="/smart-debug — Find Root Cause Cleanly"
+          data-tip="Stops trial-and-error guessing: Claude reproduces the issue minimally, inspects the exact failing function, explains the root cause first, fixes it once, and verifies with a test."
+          data-tip-when="Fixing a bug, crash, stack trace, or failing test."
+          data-tip-action="push">/smart-debug</button>
+        <button type="button" class="cmd-chip" data-cmd="/audit-diff"
+          data-tip-title="/audit-diff — Review Your Code Changes"
+          data-tip="Reviews your current uncommitted git diff in a separate isolated context to catch hidden bugs, missed callers, or edge cases without cluttering your main chat."
+          data-tip-when="Before committing or after editing multiple files."
+          data-tip-action="push">/audit-diff</button>
+        <button type="button" class="cmd-chip" data-cmd="/handoff"
+          data-tip-title="/handoff — Save a Checkpoint Before Clearing"
+          data-tip="Writes a tiny .claude-turbo-handoff.md summary of what's done, what's left, and key decisions so a fresh chat can resume instantly — and Claude will always ask before running /clear."
+          data-tip-when="Context reaches ~60%+ or you're wrapping up a milestone."
+          data-tip-action="push">/handoff</button>
+        <button type="button" class="cmd-chip" data-cmd="/turbo-stats"
+          data-tip-title="/turbo-stats — Show Live Stats Inside Claude"
+          data-tip="Opens this interactive Claude Turbo dashboard right inside Claude Desktop (or prints a quick remaining-quota and tokens-saved summary in Claude Code)."
+          data-tip-when="You want to check remaining quota or tweak shields without leaving Claude."
+          data-tip-action="push">/turbo-stats</button>
+        <label class="autosend-pill" id="autoSendPill" data-tip-title="Push Mode: Paste Only vs Auto-Send (↵)" data-tip="OFF (Paste Only): Brings Claude to the front and pastes the command so you can review and press Enter. ON (Auto-Send ↵): Pastes and immediately presses Enter (except /clear, which always confirms first).">
           <input type="checkbox" id="autoSendChk" />
           <span id="autoSendLabel">Paste Only</span>
         </label>
@@ -1082,6 +1118,8 @@
   <div class="hover-tip" id="hoverTip" role="tooltip">
     <div class="hover-tip-title" id="hoverTipTitle"></div>
     <div class="hover-tip-body" id="hoverTipBody"></div>
+    <div class="hover-tip-when" id="hoverTipWhen" style="display:none;"></div>
+    <div class="hover-tip-action" id="hoverTipAction" style="display:none;"></div>
   </div>
 
   <script>
@@ -2244,6 +2282,8 @@
     const tipEl = document.getElementById("hoverTip");
     const tipTitleEl = document.getElementById("hoverTipTitle");
     const tipBodyEl = document.getElementById("hoverTipBody");
+    const tipWhenEl = document.getElementById("hoverTipWhen");
+    const tipActionEl = document.getElementById("hoverTipAction");
     let activeTipTarget = null;
 
     function showHoverTip(target) {
@@ -2251,9 +2291,38 @@
       if (!body) return;
       activeTipTarget = target;
       const title = target.getAttribute("data-tip-title") || "";
+      const when = target.getAttribute("data-tip-when") || "";
+      const actionAttr = target.getAttribute("data-tip-action") || "";
+
       tipTitleEl.textContent = title;
       tipTitleEl.style.display = title ? "block" : "none";
       tipBodyEl.textContent = body;
+
+      if (when) {
+        tipWhenEl.innerHTML = `<strong>Best when:</strong> ${esc(when)}`;
+        tipWhenEl.style.display = "block";
+      } else {
+        tipWhenEl.style.display = "none";
+      }
+
+      if (actionAttr) {
+        let actionText = actionAttr;
+        if (actionAttr === "push") {
+          actionText = IS_MCP_APP
+            ? "Click → Sends directly into this Claude chat"
+            : state.autoSend
+              ? "Click → Focuses Claude App, pastes & presses Enter"
+              : "Click → Focuses Claude App & pastes (press Enter to run)";
+        }
+        tipActionEl.textContent = actionText;
+        tipActionEl.style.display = "block";
+      } else {
+        tipActionEl.style.display = "none";
+      }
+
+      // Reset to (0,0) before measuring natural width so right-edge wrap never shrinks the box
+      tipEl.style.left = "0px";
+      tipEl.style.top = "0px";
       tipEl.classList.add("visible");
 
       const rect = target.getBoundingClientRect();
