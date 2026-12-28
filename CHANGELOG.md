@@ -19,10 +19,13 @@ All notable changes to **claude-turbo** are documented in this file.
   - **Clickable Expandable Session Inspector**: Click any row in Recent Sessions to expand exact Input, Cache Read, Cache Write, Output, Avg Tokens/Turn, and Duration inline.
 
 ### Fixed
-- **Accurate 5-Hour Session Blocks, Cache-Weighted Quotas & Burn-Rate Pace (`lib/usage-scanner.mjs`, `ui/index.html`)**:
-  - Replaced naive sliding 5-hour lookback with Anthropic's true UTC-hour-floored 5-hour session blocks so already-reset blocks are never mixed into the active 5-hour quota and reset timers show the exact upcoming reset clock time (e.g. `Resets in 2h 14m (2:00 AM)`).
-  - Weighted prompt cache reads at `0.1×` (`billedEquivalentTokens`) consistently across 5-hour quota, 7-day quota, burn-rate `eff/hr` forecast, and `~N turns left` estimates (matching Anthropic's 90% prompt-cache discount instead of counting cached reads 1-for-1).
-  - Added Opus 4.5/5.x pricing (`$5/$25` vs legacy `$15/$75`) and automatic detection of extended `1M` context windows configured in `~/.claude/settings.json`.
+- **Live Claude Desktop Quota Sync, 1M Context, Local Dates & 30-Day Subscription Value (`lib/usage-scanner.mjs`, `ui/index.html`, `cli/turbo.mjs`)**:
+  - Automatically reads Claude Desktop's local `plan-usage-history.json` (`fh`/`sd` official percentages, exact reset start time, and `%/hr` burn pace) when CLI `statusLine` isn't active — keeping 5-hour and 7-day remaining quotas 100% synced with Claude Desktop's own Usage screen.
+  - Replaced naive sliding 5-hour lookback with Anthropic's true UTC-hour-floored 5-hour session blocks and weighted prompt cache reads at `0.1×` (`billedEquivalentTokens`) consistently across 5h quota, 7d quota, burn-rate forecast, and `~N turns left`.
+  - Fixed Active Context window detection for `1M` extended-context models (Claude 5.x / `settings.json` `autoCompactWindow`) and prevented subagent `isSidechain` turns from overwriting the parent session's active context bar.
+  - Fixed 14-day chart date bucketing to use local calendar dates instead of UTC so the rightmost chart bar always matches the `Today` KPI exactly.
+  - Fixed 30-Day card for Pro/Max flat-rate subscriptions to show **30-Day Subscription Value (`$X API-equiv · N× plan`)** instead of a false red `$0.00 left` cap (while preserving strict USD spend tracking for API Pay-As-You-Go), plus 7-day roll-off countdown and 1-click plan calibration suggestion.
+  - Updated `cli/turbo.mjs` installer/uninstaller to detect and update Windows MSIX Claude Desktop (`%LOCALAPPDATA%\Claude-Data\claude_*\claude_desktop_config.json`) alongside classic Roaming paths, and added `?mini=1` Mini-HUD launch support.
 
 ### Improved
 - **~40% Leaner Per-Turn Overhead**: Tightened LLM-visible MCP tool descriptions in `mcp/code-lens.mjs` and global instructions in `templates/CLAUDE.global.md` to save tokens on every single turn without dropping any rule or feature.

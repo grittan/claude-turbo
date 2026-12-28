@@ -645,6 +645,7 @@
     <!-- PLAIN-ENGLISH AT-A-GLANCE SUMMARY + 1-CLICK OPERATING MODE -->
     <div class="summary-strip good" id="summaryStrip">
       <div class="summary-text" id="summaryText">Loading your live token status…</div>
+      <button type="button" id="suggestPlanBtn" class="accent-soft" style="display:none;white-space:nowrap;" data-tip-title="Auto-Detected Plan Calibration" data-tip="Your live usage capacity looks higher than the currently selected plan preset. Click once to calibrate your plan label and limits."></button>
       <div class="mode-group" id="modeGroup" data-tip-title="1-Click Operating Mode" data-tip="Switch all token-saving thresholds & guardrails together in one click: Balanced (recommended), Max Savings (tightest Pro diet), or Gentle (minimal guardrails).">
         <button type="button" class="mode-btn active" data-mode="balanced" data-tip-title="🛡️ Balanced Mode (Recommended)" data-tip="Best all-around balance: outlines >400L files, Grep cap 50, secret & safety guard, auto-workflows with handoff at 60%.">🛡 Balanced</button>
         <button type="button" class="mode-btn" data-mode="max-savings" data-tip-title="⚡ Max Savings Mode" data-tip="Aggressive token diet for tight Pro/5h limits: outlines >220L files, Grep cap 30, tighter output caps, earlier 50% handoff.">⚡ Max Savings</button>
@@ -735,34 +736,34 @@
         </div>
       </div>
 
-      <!-- 3. 7-Day & Monthly Budget Left -->
+      <!-- 3. 7-Day Quota & 30-Day Subscription Value / API Budget -->
       <div class="card">
         <div class="card-top">
-          <span class="card-label">7-Day Quota &amp; Monthly Budget Left</span>
+          <span class="card-label" id="card3Title">7-Day Quota &amp; 30-Day Plan Value</span>
           <span class="badge" id="planBadge">Claude Pro</span>
         </div>
 
-        <div class="meter-block">
+        <div class="meter-block" id="q7Block">
           <div class="meter-head">
             <span>7-Day Window Remaining</span>
             <span class="val" id="q7RemPct">100% left</span>
           </div>
           <div class="meter-track"><div class="meter-fill" id="q7Bar" style="width: 0%;"></div></div>
           <div class="meter-foot">
-            <span id="q7UsedText">0 used</span>
+            <span id="q7UsedText">0 eff used</span>
             <span id="q7LeftText">— left</span>
           </div>
         </div>
 
-        <div class="meter-block">
+        <div class="meter-block" id="budgetBlock">
           <div class="meter-head">
-            <span>30-Day Budget Remaining</span>
-            <span class="val" id="budgetRemText">$20.00 left</span>
+            <span id="budgetLabel">30-Day Subscription Value</span>
+            <span class="val" id="budgetRemText">$0.00</span>
           </div>
           <div class="meter-track"><div class="meter-fill" id="budgetBar" style="width: 0%;"></div></div>
           <div class="meter-foot">
-            <span id="budgetUsedText">$0.00 API-equiv used</span>
-            <span id="budgetLimitText">Limit $20.00</span>
+            <span id="budgetUsedText">Flat $20/mo plan</span>
+            <span id="budgetLimitText">Gated by 5h / 7d quota</span>
           </div>
         </div>
       </div>
@@ -990,10 +991,11 @@
     <div class="modal" style="max-width: 540px;">
       <h2>⚡ Quick Guide to Claude Turbo</h2>
       <div class="guide-block">
-        <h3>1. Launch Inside Claude Desktop (1 Click)</h3>
+        <h3>1. Where to Launch Inside the Claude App</h3>
         <ul>
-          <li>Click the <strong>+</strong> button next to Claude's chat box → <strong>Add from code-lens</strong> → <strong>⚡ Open Claude Turbo Dashboard</strong>.</li>
-          <li>Use <strong>Mini HUD</strong> (or <strong>Pin PiP</strong>) to keep a compact live quota bar floating while you work.</li>
+          <li><strong>Claude Desktop — Chat tab</strong>: Click the <strong>+</strong> button next to the message box → <strong>Add from code-lens</strong> → <strong>⚡ Open Claude Turbo Dashboard</strong> (then click <strong>Pin PiP</strong> to float it while chatting).</li>
+          <li><strong>Claude Desktop — Code tab / CLI</strong>: Type <code>/turbo-stats</code> or <code>/mcp__code-lens__claude-turbo-dashboard</code> in the prompt box.</li>
+          <li><strong>Standalone Mini-HUD</strong>: Press <strong>M</strong> (or open <code>http://127.0.0.1:4319/?mini=1</code>) for a compact floating bar alongside Claude.</li>
         </ul>
       </div>
       <div class="guide-block">
@@ -1271,11 +1273,19 @@
         document.getElementById("planBadge").textContent = badgeLabels[snap.budget.plan] || snap.budget.plan;
       }
 
-      // Plain-English At-a-Glance Summary & Active Mode
+      // Plain-English At-a-Glance Summary, Smart Plan Suggestion & Active Mode
       if (snap.plainSummary) {
         const strip = document.getElementById("summaryStrip");
         strip.className = "summary-strip " + (snap.plainSummary.tone || "good");
         document.getElementById("summaryText").textContent = snap.plainSummary.text;
+      }
+      const sugBtn = document.getElementById("suggestPlanBtn");
+      if (snap.suggestedPlan && !state.demoMode && snap.presets?.[snap.suggestedPlan]) {
+        sugBtn.style.display = "inline-block";
+        sugBtn.dataset.plan = snap.suggestedPlan;
+        sugBtn.textContent = `Match ${snap.presets[snap.suggestedPlan].label.split(" (")[0]}?`;
+      } else {
+        sugBtn.style.display = "none";
       }
       const activeMode = snap.mode || snap.config?.mode || "balanced";
       document.querySelectorAll("#modeGroup .mode-btn").forEach((b) => {
@@ -1349,28 +1359,70 @@
       const br = snap.burnRate || { status: "idle", tokensPerHour: 0, message: "Idle" };
       const paceEl = document.getElementById("q5PaceLine");
       paceEl.className = "pace-line " + (br.status || "idle");
-      paceEl.textContent = br.tokensPerHour > 0 ? `${fmtTok(br.tokensPerHour)} eff/hr · ${br.message}` : br.message;
+      const pacePrefix =
+        (q5.source === "claude-desktop-live" || q5.source === "claude-live") && br.pctPerHour
+          ? `${br.pctPerHour}%/hr${br.tokensPerHour > 0 ? ` (~${fmtTok(br.tokensPerHour)} eff/hr)` : ""}`
+          : br.tokensPerHour > 0
+            ? `${fmtTok(br.tokensPerHour)} eff/hr`
+            : "";
+      paceEl.textContent = pacePrefix ? `${pacePrefix} · ${br.message}` : br.message;
 
       const q5Badge = document.getElementById("q5SourceBadge");
-      q5Badge.className = q5.source === "claude-live" ? "badge green" : "badge cyan";
-      q5Badge.textContent = q5.source === "claude-live" ? "Live Rate Limit" : "5h Block Est.";
+      if (q5.source === "claude-live") {
+        q5Badge.className = "badge green";
+        q5Badge.textContent = "Live Rate Limit";
+      } else if (q5.source === "claude-desktop-live") {
+        q5Badge.className = "badge green";
+        q5Badge.textContent = "Claude Desktop Live";
+      } else {
+        q5Badge.className = "badge cyan";
+        q5Badge.textContent = "5h Block Est.";
+      }
 
-      // 3. 7-Day & Monthly Budget
+      // 3. 7-Day Quota & 30-Day Subscription Value / API Spend Budget
       const q7 = snap.quotas.sevenDay;
       document.getElementById("q7RemPct").textContent = `${Math.round(q7.remainingPercent)}% left`;
       const q7Bar = document.getElementById("q7Bar");
       q7Bar.style.width = `${Math.min(100, q7.usedPercent)}%`;
       q7Bar.style.background = usageColor(q7.usedPercent);
       document.getElementById("q7UsedText").textContent = `${fmtTok(q7.usedTokens)} eff used`;
-      document.getElementById("q7LeftText").textContent = `${fmtTok(q7.remainingTokensEst)} left`;
+      const q7Roll = q7.resetsAtMs ? ` · ${fmtCountdown(q7.resetsAtMs).replace(/^Resets/, "Rolls")}` : "";
+      document.getElementById("q7LeftText").textContent = `${fmtTok(q7.remainingTokensEst)} left${q7Roll}`;
+      const q7Block = document.getElementById("q7Block");
+      q7Block.setAttribute("data-tip-title", q7.source === "claude-desktop-live" ? "7-Day Quota (Claude Desktop Live)" : "7-Day Rolling Quota");
+      q7Block.setAttribute(
+        "data-tip",
+        `7-day effective tokens: ${fmtTok(q7.usedTokens)}${q7.rawTokens ? ` (${fmtTok(q7.rawTokens)} raw incl. cache reads)` : ""}. Source: ${q7.source}.`
+      );
 
       const mb = snap.quotas.monthlyBudget;
-      document.getElementById("budgetRemText").textContent = `${fmtUsd(mb.remainingUsd)} left`;
       const bBar = document.getElementById("budgetBar");
-      bBar.style.width = `${Math.min(100, mb.usedPercent)}%`;
-      bBar.style.background = usageColor(mb.usedPercent);
-      document.getElementById("budgetUsedText").textContent = `${fmtUsd(mb.usedUsd)} API-equiv used`;
-      document.getElementById("budgetLimitText").textContent = `Limit ${fmtUsd(mb.limitUsd)}`;
+      const bBlock = document.getElementById("budgetBlock");
+      if (mb.isSubscription) {
+        document.getElementById("card3Title").textContent = "7-Day Quota & 30-Day Plan Value";
+        document.getElementById("budgetLabel").textContent = "30-Day Subscription Value";
+        const mult = mb.valueMultiplier != null ? mb.valueMultiplier : Math.round((mb.usedUsd / Math.max(1, mb.limitUsd)) * 10) / 10;
+        document.getElementById("budgetRemText").textContent = `${fmtUsd(mb.usedUsd)} (${mult}× plan)`;
+        bBar.style.width = `${Math.min(100, mb.usedPercent)}%`;
+        bBar.style.background = mult >= 1 ? "linear-gradient(90deg, #10b981, #8b5cf6)" : "#06b6d4";
+        document.getElementById("budgetUsedText").textContent = `Flat ${fmtUsd(mb.limitUsd)}/mo plan`;
+        document.getElementById("budgetLimitText").textContent = "Gated by 5h / 7d quota";
+        bBlock.setAttribute("data-tip-title", "Subscription Value (Not a Dollar Cap)");
+        bBlock.setAttribute(
+          "data-tip",
+          `Claude Pro & Max are flat-rate plans governed by 5-hour and 7-day rolling quotas — not a USD cap. You've received ${fmtUsd(mb.usedUsd)} in API-equivalent compute (${mult}× your ${fmtUsd(mb.limitUsd)}/mo fee).`
+        );
+      } else {
+        document.getElementById("card3Title").textContent = "7-Day Quota & Monthly Budget Left";
+        document.getElementById("budgetLabel").textContent = "30-Day API Spend Budget";
+        document.getElementById("budgetRemText").textContent = `${fmtUsd(mb.remainingUsd)} left`;
+        bBar.style.width = `${Math.min(100, mb.usedPercent)}%`;
+        bBar.style.background = usageColor(mb.usedPercent);
+        document.getElementById("budgetUsedText").textContent = `${fmtUsd(mb.usedUsd)} API spent`;
+        document.getElementById("budgetLimitText").textContent = `Limit ${fmtUsd(mb.limitUsd)}`;
+        bBlock.setAttribute("data-tip-title", "30-Day API Pay-As-You-Go Budget");
+        bBlock.setAttribute("data-tip", `Tracks estimated API-equivalent spend against your ${fmtUsd(mb.limitUsd)} monthly target.`);
+      }
 
       renderWindowKpis(snap);
       renderDailyChart(snap.dailySeries || []);
@@ -1790,6 +1842,14 @@
       if (!state.demoMode && snap?.activeContext) renderSnapshot(snap);
     });
 
+    document.getElementById("suggestPlanBtn").addEventListener("click", async (e) => {
+      const targetPlan = e.currentTarget.dataset.plan;
+      if (!targetPlan) return;
+      const snap = await postBudgetUpdate({ plan: targetPlan });
+      showToast(`Calibrated to ${snap.presets?.[targetPlan]?.label || targetPlan}`);
+      if (!state.demoMode && snap?.activeContext) renderSnapshot(snap);
+    });
+
     document.getElementById("demoBtn").addEventListener("click", () => { state.demoMode = !state.demoMode; fetchData(); });
     document.getElementById("bannerDemoBtn").addEventListener("click", () => { state.demoMode = true; fetchData(); });
     document.getElementById("refreshBtn").addEventListener("click", () => { fetchData(); showToast("Refreshed"); });
@@ -2137,6 +2197,11 @@
     }, IS_MCP_APP ? 15000 : 8000);
 
     async function boot() {
+      try {
+        if (new URLSearchParams(window.location.search).get("mini") === "1") {
+          setCompactMode(true);
+        }
+      } catch {}
       if (IS_MCP_APP) {
         try {
           const initRes = await mcpSendRequest("ui/initialize", {

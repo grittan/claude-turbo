@@ -162,15 +162,32 @@ function parseFlags(argv) {
   return flags;
 }
 
-function getDefaultDesktopConfigPath(homeDir) {
+function getDefaultDesktopConfigPaths(homeDir) {
+  const paths = [];
   if (process.platform === "win32") {
+    // 1. Modern Windows MSIX Claude Desktop (%LOCALAPPDATA%\Claude-Data\claude_*\claude_desktop_config.json)
+    const localApp = process.env.LOCALAPPDATA || path.join(homeDir, "AppData", "Local");
+    const claudeDataDir = path.join(localApp, "Claude-Data");
+    if (fs.existsSync(claudeDataDir)) {
+      try {
+        for (const ent of fs.readdirSync(claudeDataDir, { withFileTypes: true })) {
+          if (ent.isDirectory() && ent.name.toLowerCase().startsWith("claude")) {
+            paths.push(path.join(claudeDataDir, ent.name, "claude_desktop_config.json"));
+          }
+        }
+      } catch {
+        // ignore
+      }
+    }
+    // 2. Classic Electron Windows path (%APPDATA%\Claude\claude_desktop_config.json)
     const appData = process.env.APPDATA || path.join(homeDir, "AppData", "Roaming");
-    return path.join(appData, "Claude", "claude_desktop_config.json");
+    paths.push(path.join(appData, "Claude", "claude_desktop_config.json"));
+  } else if (process.platform === "darwin") {
+    paths.push(path.join(homeDir, "Library", "Application Support", "Claude", "claude_desktop_config.json"));
+  } else {
+    paths.push(path.join(homeDir, ".config", "Claude", "claude_desktop_config.json"));
   }
-  if (process.platform === "darwin") {
-    return path.join(homeDir, "Library", "Application Support", "Claude", "claude_desktop_config.json");
-  }
-  return path.join(homeDir, ".config", "Claude", "claude_desktop_config.json");
+  return Array.from(new Set(paths));
 }
 
 function resolveInstallTargets(flags) {
@@ -184,16 +201,16 @@ function resolveInstallTargets(flags) {
       settingsPath: path.join(claudeDir, "settings.json"),
       claudeMdPath: path.join(projRoot, "CLAUDE.md"),
       mcpPath: path.join(projRoot, ".mcp.json"),
-      desktopConfigPath: null,
+      desktopConfigPaths: [],
       agentsDir: path.join(claudeDir, "agents"),
       skillsDir: path.join(claudeDir, "skills"),
     };
   }
   const claudeDir = flags["claude-dir"] ? path.resolve(flags["claude-dir"]) : getClaudeConfigDir();
   const homeDir = flags["home-dir"] ? path.resolve(flags["home-dir"]) : os.homedir();
-  const desktopConfigPath = flags["desktop-config"]
-    ? path.resolve(flags["desktop-config"])
-    : getDefaultDesktopConfigPath(homeDir);
+  const desktopConfigPaths = flags["desktop-config"]
+    ? [path.resolve(flags["desktop-config"])]
+    : getDefaultDesktopConfigPaths(homeDir);
   return {
     mode: "global",
     rootDir: homeDir,
@@ -201,7 +218,7 @@ function resolveInstallTargets(flags) {
     settingsPath: path.join(claudeDir, "settings.json"),
     claudeMdPath: path.join(claudeDir, "CLAUDE.md"),
     mcpPath: path.join(homeDir, ".claude.json"),
-    desktopConfigPath,
+    desktopConfigPaths,
     agentsDir: path.join(claudeDir, "agents"),
     skillsDir: path.join(claudeDir, "skills"),
   };
@@ -273,18 +290,20 @@ function cmdInstall(flags) {
     writeJsonFile(targets.mcpPath, mcpCfg, dryRun);
     actions.push(`Registered MCP server 'code-lens' in ${targets.mcpPath}${bakMcp ? ` [backup: ${path.basename(bakMcp)}]` : ""}`);
 
-    if (targets.desktopConfigPath && !flags["no-desktop"]) {
-      const desktopCfg = readJsonSafe(targets.desktopConfigPath, {});
-      desktopCfg.mcpServers = desktopCfg.mcpServers || {};
-      desktopCfg.mcpServers["code-lens"] = {
-        command: process.execPath,
-        args: [path.join(PLUGIN_ROOT, "mcp", "code-lens.mjs")],
-      };
-      const bakDesk = backupFile(targets.desktopConfigPath, dryRun);
-      writeJsonFile(targets.desktopConfigPath, desktopCfg, dryRun);
-      actions.push(
-        `Registered MCP App 'code-lens' in Claude Desktop (${targets.desktopConfigPath})${bakDesk ? ` [backup: ${path.basename(bakDesk)}]` : ""}`
-      );
+    if (targets.desktopConfigPaths.length > 0 && !flags["no-desktop"]) {
+      for (const deskPath of targets.desktopConfigPaths) {
+        const desktopCfg = readJsonSafe(deskPath, {});
+        desktopCfg.mcpServers = desktopCfg.mcpServers || {};
+        desktopCfg.mcpServers["code-lens"] = {
+          command: process.execPath,
+          args: [path.join(PLUGIN_ROOT, "mcp", "code-lens.mjs")],
+        };
+        const bakDesk = backupFile(deskPath, dryRun);
+        writeJsonFile(deskPath, desktopCfg, dryRun);
+        actions.push(
+          `Registered MCP App 'code-lens' in Claude Desktop (${deskPath})${bakDesk ? ` [backup: ${path.basename(bakDesk)}]` : ""}`
+        );
+      }
     }
   }
 
@@ -339,12 +358,14 @@ function cmdUninstall(flags) {
     }
   }
 
-  if (targets.desktopConfigPath && fs.existsSync(targets.desktopConfigPath)) {
-    const deskCfg = readJsonSafe(targets.desktopConfigPath, {});
-    if (deskCfg.mcpServers?.["code-lens"]) {
-      delete deskCfg.mcpServers["code-lens"];
-      writeJsonFile(targets.desktopConfigPath, deskCfg, dryRun);
-      console.log(`  ✓ Removed 'code-lens' MCP App from Claude Desktop (${targets.desktopConfigPath})`);
+  for (const deskPath of targets.desktopConfigPaths || []) {
+    if (fs.existsSync(deskPath)) {
+      const deskCfg = readJsonSafe(deskPath, {});
+      if (deskCfg.mcpServers?.["code-lens"]) {
+        delete deskCfg.mcpServers["code-lens"];
+        writeJsonFile(deskPath, deskCfg, dryRun);
+        console.log(`  ✓ Removed 'code-lens' MCP App from Claude Desktop (${deskPath})`);
+      }
     }
   }
 
@@ -396,13 +417,19 @@ function cmdStats(flags) {
   const eff = snap.efficiencyScore;
 
   console.log(`⚡ claude-turbo v1.4 — Usage & Remaining Quota Summary${eff ? ` | Efficiency: ${eff.grade} (${eff.score}/100)` : ""}\n`);
-  console.log(`Active Context : ${bar(ctx.usedPercent)} ${ctx.usedPercent}% used | ${fmtTok(ctx.remainingTokens)} left${ctx.estTurnsLeft != null ? ` (~${ctx.estTurnsLeft} turns)` : ""} (${ctx.model})`);
-  console.log(`5-Hour Quota   : ${bar(q5.usedPercent)} ${q5.usedPercent}% used | ${q5.remainingPercent}% left (~${fmtTok(q5.remainingTokensEst)}${q5.estTurnsLeft != null ? `, ~${q5.estTurnsLeft} turns` : ""})`);
+  console.log(`Active Context : ${bar(ctx.usedPercent)} ${ctx.usedPercent}% used | ${fmtTok(ctx.remainingTokens)} / ${fmtTok(ctx.windowSize)} left${ctx.estTurnsLeft != null ? ` (~${ctx.estTurnsLeft} turns)` : ""} (${ctx.model})`);
+  const src5 = q5.source === "claude-desktop-live" ? "Desktop Live" : q5.source === "claude-live" ? "Live" : "Est.";
+  console.log(`5-Hour Quota   : ${bar(q5.usedPercent)} ${q5.usedPercent}% used | ${q5.remainingPercent}% left (~${fmtTok(q5.remainingTokensEst)}${q5.estTurnsLeft != null ? `, ~${q5.estTurnsLeft} turns` : ""}) [${src5}]`);
   if (snap.burnRate?.message) {
-    console.log(`Burn Forecast  : ${snap.burnRate.message} (~${fmtTok(snap.burnRate.tokensPerHour)}/hr)`);
+    const rateTxt = snap.burnRate.pctPerHour ? `${snap.burnRate.pctPerHour}%/hr, ` : "";
+    console.log(`Burn Forecast  : ${snap.burnRate.message} (${rateTxt}~${fmtTok(snap.burnRate.tokensPerHour)} eff/hr)`);
   }
   console.log(`7-Day Quota    : ${bar(q7.usedPercent)} ${q7.usedPercent}% used | ${q7.remainingPercent}% left (~${fmtTok(q7.remainingTokensEst)})`);
-  console.log(`Monthly Budget : ${bar(mb.usedPercent)} $${mb.usedUsd.toFixed(2)} / $${mb.limitUsd.toFixed(2)} | $${mb.remainingUsd.toFixed(2)} left\n`);
+  if (mb.isSubscription) {
+    console.log(`30-Day Value   : $${mb.usedUsd.toFixed(2)} API-equiv (${mb.valueMultiplier ?? 0}x your $${mb.limitUsd.toFixed(0)}/mo flat plan)\n`);
+  } else {
+    console.log(`Monthly Budget : ${bar(mb.usedPercent)} $${mb.usedUsd.toFixed(2)} / $${mb.limitUsd.toFixed(2)} | $${mb.remainingUsd.toFixed(2)} left\n`);
+  }
 
   console.log("Consumption:");
   console.log(`  Today   : ${fmtTok(snap.windows.today.totalTokens)} tokens | Cache hit ${snap.windows.today.cacheHitRate}% | ~$${snap.windows.today.costUsd.toFixed(2)}`);

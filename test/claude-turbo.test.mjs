@@ -9,7 +9,7 @@ import { buildGitBrief, buildImpactMap, buildRepoMap, extractOutline, findAndRea
 import { PLUGIN_ROOT, readTotals } from "../lib/config.mjs";
 import { formatProjectMemoryLine, readProjectMemory, recordVerifiedCommand } from "../lib/project-memory.mjs";
 import { optimizePrompt } from "../lib/prompt-optimizer.mjs";
-import { buildDashboardSnapshot, clearTranscriptCache, findActiveFiveHourBlock, scanClaudeTranscripts } from "../lib/usage-scanner.mjs";
+import { buildDashboardSnapshot, clearTranscriptCache, findActiveFiveHourBlock, readDesktopPlanUsage, scanClaudeTranscripts } from "../lib/usage-scanner.mjs";
 import { startDashboardServer } from "../ui/server.mjs";
 
 let tmpRoot;
@@ -640,6 +640,49 @@ describe("usage-scanner & Web Dashboard UI server", () => {
     assert.equal(blockTest.endMs, Date.UTC(2026, 5, 1, 13, 0, 0) + 5 * HOUR);
     assert.equal(blockTest.records.length, 2, "must exclude records from the already-reset 08:00-13:00 block");
 
+    // Verify Claude Desktop plan-usage-history.json live fh/sd parsing & reset detection
+    const fakeDesktopUsage = path.join(tmpRoot, "plan-usage-history.json");
+    const tReset = baseMs - 2 * HOUR;
+    fs.writeFileSync(
+      fakeDesktopUsage,
+      JSON.stringify({
+        version: 2,
+        samples: [
+          { t: tReset - 15 * 60_000, u: { fh: 100, sd: 55 } },
+          { t: tReset, u: { fh: 0, sd: 55 } },
+          { t: tReset + HOUR, u: { fh: 20, sd: 58 } },
+          { t: baseMs - 5 * 60_000, u: { fh: 40, sd: 61 } },
+        ],
+      })
+    );
+    const deskLive = readDesktopPlanUsage(baseMs, fakeDesktopUsage);
+    assert.equal(deskLive.fiveHourUsedPct, 40);
+    assert.equal(deskLive.sevenDayUsedPct, 61);
+    assert.equal(deskLive.windowStartMs, tReset);
+    assert.equal(deskLive.resetsAtMs, tReset + 5 * HOUR);
+    assert.ok(deskLive.pctPerHour > 15 && deskLive.pctPerHour < 25);
+
+    // Verify subagent sidechain turns do NOT overwrite parent session's active context window
+    const subDir = path.join(projDir, "subagents");
+    fs.mkdirSync(subDir, { recursive: true });
+    fs.writeFileSync(
+      path.join(subDir, "agent-1.jsonl"),
+      JSON.stringify({
+        sessionId: "sess-1",
+        requestId: "req-sub-1",
+        isSidechain: true,
+        timestamp: new Date(Date.now() + 2000).toISOString(),
+        message: { model: "claude-haiku-5-5", usage: { input_tokens: 100, output_tokens: 50, cache_creation_input_tokens: 0, cache_read_input_tokens: 500 } },
+      }) + "\n"
+    );
+    clearTranscriptCache();
+    const scanWithSub = scanClaudeTranscripts({ claudeDir: fakeClaude });
+    assert.equal(scanWithSub.records.length, 3, "subagent counts toward total tokens/quota");
+    assert.equal(scanWithSub.sessions[0].lastContextTokens, 4500, "sidechain must NOT overwrite parent session context");
+    // Remove subagent fixture before HTTP server assertions
+    fs.rmSync(subDir, { recursive: true, force: true });
+    clearTranscriptCache();
+
     const prevStateEnv = process.env.CLAUDE_TURBO_STATE_DIR;
     process.env.CLAUDE_TURBO_STATE_DIR = path.join(tmpRoot, "ui-state");
 
@@ -664,6 +707,9 @@ describe("usage-scanner & Web Dashboard UI server", () => {
       assert.equal(snap.quotas.fiveHour.unit, "billed-equiv");
       // req-1 (1200+450+2000+1800) + req-2 (500+120+0+400) = 6470 effective tokens (NOT 26,270 raw!)
       assert.equal(snap.quotas.fiveHour.usedTokens, 6470);
+      assert.equal(snap.quotas.monthlyBudget.isSubscription, true);
+      // Rightmost local daily chart bucket must match Today KPI turns exactly
+      assert.equal(snap.dailySeries[snap.dailySeries.length - 1].turns, snap.windows.today.turns);
       assert.ok(snap.burnRate && typeof snap.burnRate.tokensPerHour === "number");
       assert.ok(snap.efficiencyScore && snap.efficiencyScore.score >= 0 && snap.efficiencyScore.score <= 100);
       assert.ok(Array.isArray(snap.topProjects) && snap.topProjects.length === 1);
