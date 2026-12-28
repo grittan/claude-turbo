@@ -5,8 +5,9 @@ import os from "node:os";
 import path from "node:path";
 import { after, before, describe, test } from "node:test";
 import { classifyCommand, compressOutput } from "../lib/cmd-compress.mjs";
-import { buildImpactMap, buildRepoMap, extractOutline, formatOutline, readSymbolSlice, smartSearch } from "../lib/code-analyzer.mjs";
-import { PLUGIN_ROOT } from "../lib/config.mjs";
+import { buildGitBrief, buildImpactMap, buildRepoMap, extractOutline, formatOutline, readBatchSymbols, readSymbolSlice, smartSearch } from "../lib/code-analyzer.mjs";
+import { PLUGIN_ROOT, readTotals } from "../lib/config.mjs";
+import { formatProjectMemoryLine, readProjectMemory, recordVerifiedCommand } from "../lib/project-memory.mjs";
 import { buildDashboardSnapshot, clearTranscriptCache, scanClaudeTranscripts } from "../lib/usage-scanner.mjs";
 import { startDashboardServer } from "../ui/server.mjs";
 
@@ -105,6 +106,25 @@ describe("code-analyzer", () => {
     assert.match(impact, /src\/runner\.js/);
     assert.match(impact, /tests\/tokens\.test\.js/);
     assert.match(impact, /Blast Radius: LOW/);
+
+    // Smart CSV/Log data previews + batched multi-symbol read
+    const csvOutline = extractOutline("id,name,score\n1,alice,95\n2,bob,88\n", "scores.csv");
+    const csvText = formatOutline(csvOutline, 3000, "id,name,score\n1,alice,95\n2,bob,88\n");
+    assert.match(csvText, /Columns: id, name, score/);
+
+    const logText = formatOutline(
+      extractOutline("INFO boot\nERROR db timeout\nWARN retry\nINFO ok\n", "app.log"),
+      3000,
+      "INFO boot\nERROR db timeout\nWARN retry\nINFO ok\n"
+    );
+    assert.match(logText, /1 error line\(s\), 1 warning line\(s\)/);
+
+    const batch = readBatchSymbols(
+      [{ path: target, symbol: "countTokens" }, { path: path.join(repo, "src", "runner.js"), start_line: 1, end_line: 2 }],
+      (p) => p
+    );
+    assert.match(batch.text, /Batch Read \(2 target\(s\)\)/);
+    assert.match(batch.text, /countTokens/);
   });
 
   test("repo_map and smart_search respect ignores and rank source files first", () => {
@@ -231,8 +251,11 @@ describe("MCP server code-lens & MCP App UI", () => {
     assert.ok(lines[0].result.capabilities.prompts, "must declare prompts capability for Claude Desktop + menu");
 
     const tools = lines[1].result.tools;
-    assert.equal(tools.length, 10);
+    assert.equal(tools.length, 13);
     assert.ok(tools.some((t) => t.name === "impact_map"));
+    assert.ok(tools.some((t) => t.name === "read_batch"));
+    assert.ok(tools.some((t) => t.name === "git_brief"));
+    assert.ok(tools.some((t) => t.name === "turbo_run_doctor"));
     const showTool = tools.find((t) => t.name === "show_dashboard");
     assert.equal(showTool._meta.ui.resourceUri, "ui://claude-turbo/dashboard");
 
@@ -348,6 +371,37 @@ describe("lifecycle hooks & statusLine", () => {
     assert.equal(outSecond.hookSpecificOutput.updatedInput.limit, 40);
     assert.match(outSecond.hookSpecificOutput.additionalContext, /already read unchanged/);
     assert.match(outSecond.hookSpecificOutput.additionalContext, /beta/);
+
+    // 7. Safety guard & standalone cat-dump guard
+    const rRm = spawnSync(process.execPath, [hookScript], {
+      input: JSON.stringify({ tool_name: "Bash", tool_input: { command: "rm -rf /" }, cwd: tmpRoot }),
+      encoding: "utf8",
+      env,
+    });
+    assert.equal(JSON.parse(rRm.stdout).hookSpecificOutput.permissionDecision, "deny");
+
+    const rForcePush = spawnSync(process.execPath, [hookScript], {
+      input: JSON.stringify({ tool_name: "Bash", tool_input: { command: "git push --force origin main" }, cwd: tmpRoot }),
+      encoding: "utf8",
+      env,
+    });
+    assert.equal(JSON.parse(rForcePush.stdout).hookSpecificOutput.permissionDecision, "ask");
+
+    const rCatLock = spawnSync(process.execPath, [hookScript], {
+      input: JSON.stringify({ tool_name: "Bash", tool_input: { command: "cat package-lock.json" }, cwd: tmpRoot }),
+      encoding: "utf8",
+      env,
+    });
+    assert.equal(JSON.parse(rCatLock.stdout).hookSpecificOutput.permissionDecision, "deny");
+
+    // 8. Project memory learns verified test commands cleanly
+    const prevEnv = process.env.CLAUDE_TURBO_STATE_DIR;
+    process.env.CLAUDE_TURBO_STATE_DIR = stateDir;
+    assert.equal(recordVerifiedCommand(tmpRoot, "npm test"), true);
+    const mem = readProjectMemory(tmpRoot);
+    assert.match(formatProjectMemoryLine(mem), /test="npm test"/);
+    if (prevEnv === undefined) delete process.env.CLAUDE_TURBO_STATE_DIR;
+    else process.env.CLAUDE_TURBO_STATE_DIR = prevEnv;
   });
 
   test("pre-compact outputs plain text (not JSON) and statusline updates live-state", () => {
@@ -517,12 +571,19 @@ describe("usage-scanner & Web Dashboard UI server", () => {
       const snapRes = await fetch(`${url}/api/snapshot`);
       const snap = await snapRes.json();
       assert.equal(snap.hasRealData, true);
-      assert.equal(snap.version, "1.1.0");
+      assert.equal(snap.version, "1.2.0");
       assert.equal(snap.windows.today.turns, 2);
       assert.equal(snap.windows.today.outputTokens, 570);
       assert.ok(snap.burnRate && typeof snap.burnRate.tokensPerHour === "number");
+      assert.ok(snap.efficiencyScore && snap.efficiencyScore.score >= 0 && snap.efficiencyScore.score <= 100);
       assert.ok(Array.isArray(snap.topProjects) && snap.topProjects.length === 1);
       assert.ok(snap.quotas.fiveHour.remainingPercent <= 100);
+
+      // Verify /api/doctor endpoint
+      const docRes = await fetch(`${url}/api/doctor`);
+      const doc = await docRes.json();
+      assert.equal(doc.version, "1.2.0");
+      assert.ok(Array.isArray(doc.checks) && doc.checks.length >= 6);
 
       // Verify SSE /api/stream emits an initial snapshot event
       const ac = new AbortController();

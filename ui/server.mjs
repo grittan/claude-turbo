@@ -13,6 +13,7 @@ import {
   updateBudgetAction,
   updateSettingsAction,
 } from "../lib/dashboard-actions.mjs";
+import { runDoctorChecks } from "../lib/doctor.mjs";
 import { buildDashboardSnapshot } from "../lib/usage-scanner.mjs";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -111,9 +112,14 @@ export function startDashboardServer(options = {}) {
         sendJson(res, 200, {
           ok: true,
           service: "claude-turbo-ui",
-          version: "1.1.0",
+          version: "1.2.0",
           port: typeof addr === "object" ? addr?.port : port,
         });
+        return;
+      }
+
+      if (req.method === "GET" && url.pathname === "/api/doctor") {
+        sendJson(res, 200, runDoctorChecks({ skipSubprocess: false }));
         return;
       }
 

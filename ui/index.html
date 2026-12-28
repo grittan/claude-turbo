@@ -3,17 +3,24 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>claude-turbo v1.1 — Token Usage &amp; Quota Cockpit</title>
+  <title>claude-turbo v1.2 — Token Usage &amp; Quota Cockpit</title>
   <style>
     :root {
       --bg: #0b0f17;
+      --bg-grad: #162238;
       --surface: #121826;
       --surface-2: #172033;
       --surface-3: #1b2740;
+      --card-grad-1: rgba(23, 32, 51, 0.72);
+      --card-grad-2: rgba(18, 24, 38, 0.96);
       --border: #233048;
       --text: #e6edf7;
       --muted: #8ea0bc;
       --dim: #5e718f;
+      --ring-track: #1e2a42;
+      --meter-track: #1d2940;
+      --tip-bg: #0c1322;
+      --tip-border: #3a5078;
       --green: #10b981;
       --amber: #f59e0b;
       --red: #ef4444;
@@ -25,9 +32,27 @@
       --sans: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Inter, sans-serif;
     }
 
+    [data-theme="light"] {
+      --bg: #f4f7fb;
+      --bg-grad: #e6eefb;
+      --surface: #ffffff;
+      --surface-2: #f1f5fb;
+      --surface-3: #e7eef9;
+      --card-grad-1: #ffffff;
+      --card-grad-2: #fafcff;
+      --border: #d5dfee;
+      --text: #0f172a;
+      --muted: #475569;
+      --dim: #64748b;
+      --ring-track: #e2e8f0;
+      --meter-track: #e2e8f0;
+      --tip-bg: #0f172a;
+      --tip-border: #334155;
+    }
+
     * { box-sizing: border-box; margin: 0; padding: 0; }
     body {
-      background: radial-gradient(circle at 12% 0%, #162238 0%, var(--bg) 48%);
+      background: radial-gradient(circle at 12% 0%, var(--bg-grad) 0%, var(--bg) 48%);
       color: var(--text);
       font-family: var(--sans);
       min-height: 100vh;
@@ -200,7 +225,7 @@
 
     /* Cards */
     .card {
-      background: linear-gradient(180deg, rgba(23, 32, 51, 0.72), rgba(18, 24, 38, 0.96));
+      background: linear-gradient(180deg, var(--card-grad-1), var(--card-grad-2));
       border: 1px solid var(--border);
       border-radius: var(--radius);
       padding: 17px;
@@ -225,7 +250,7 @@
     .gauge-row { display: flex; align-items: center; gap: 16px; }
     .ring-wrap { position: relative; width: 106px; height: 106px; flex-shrink: 0; }
     .ring-wrap svg { transform: rotate(-90deg); width: 106px; height: 106px; }
-    .ring-bg { fill: none; stroke: #1e2a42; stroke-width: 9; }
+    .ring-bg { fill: none; stroke: var(--ring-track); stroke-width: 9; }
     .ring-fg { fill: none; stroke-width: 9; stroke-linecap: round; transition: stroke-dashoffset 0.55s ease, stroke 0.3s ease; }
     .ring-center {
       position: absolute; inset: 0; display: flex; flex-direction: column;
@@ -253,7 +278,7 @@
     .meter-block:last-child { margin-bottom: 0; }
     .meter-head { display: flex; justify-content: space-between; align-items: baseline; font-size: 12px; margin-bottom: 5px; gap: 8px; }
     .meter-head .val { font-family: var(--mono); font-weight: 700; white-space: nowrap; }
-    .meter-track { height: 9px; border-radius: 999px; background: #1d2940; overflow: hidden; margin-bottom: 4px; }
+    .meter-track { height: 9px; border-radius: 999px; background: var(--meter-track); overflow: hidden; margin-bottom: 4px; }
     .meter-fill { height: 100%; border-radius: 999px; transition: width 0.5s ease; }
     .meter-foot { display: flex; justify-content: space-between; font-size: 11px; color: var(--muted); font-family: var(--mono); }
 
@@ -388,11 +413,42 @@
     /* Global Floating Hover Tooltip */
     .hover-tip {
       position: fixed; z-index: 9999; pointer-events: none; max-width: 300px;
-      padding: 9px 12px; border-radius: 10px; background: #0c1322;
-      border: 1px solid #3a5078; box-shadow: 0 12px 30px rgba(0,0,0,0.55);
-      color: var(--text); font-size: 12px; line-height: 1.45;
+      padding: 9px 12px; border-radius: 10px; background: var(--tip-bg);
+      border: 1px solid var(--tip-border); box-shadow: 0 12px 30px rgba(0,0,0,0.45);
+      color: #e6edf7; font-size: 12px; line-height: 1.45;
       opacity: 0; transform: translateY(4px); transition: opacity 0.12s ease, transform 0.12s ease;
     }
+
+    /* Efficiency Grade Pill & Savings Breakdown Chips */
+    .grade-pill {
+      font-size: 11px; font-family: var(--mono); font-weight: 800;
+      padding: 2px 9px; border-radius: 999px;
+      background: rgba(16, 185, 129, 0.14); border: 1px solid rgba(16, 185, 129, 0.4); color: #34d399;
+    }
+    .grade-pill.warn { background: rgba(245, 158, 11, 0.14); border-color: rgba(245, 158, 11, 0.4); color: #fbbf24; }
+    .grade-pill.bad { background: rgba(239, 68, 68, 0.14); border-color: rgba(239, 68, 68, 0.4); color: #f87171; }
+    .savings-chips { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 10px; }
+    .sav-chip {
+      font-size: 11px; font-family: var(--mono); padding: 3px 8px; border-radius: 7px;
+      background: rgba(16, 185, 129, 0.08); border: 1px solid rgba(16, 185, 129, 0.24); color: var(--text);
+    }
+    .sav-chip strong { color: #10b981; }
+    .doc-row {
+      display: flex; align-items: center; justify-content: space-between; gap: 10px;
+      padding: 7px 10px; border-radius: 8px; margin-bottom: 6px; font-size: 12px;
+      background: var(--surface-2); border: 1px solid var(--border);
+    }
+    .doc-ok { color: #10b981; font-weight: 700; }
+    .doc-fail { color: #ef4444; font-weight: 700; }
+    [data-theme="light"] .cmd-strip,
+    [data-theme="light"] .insight-chip,
+    [data-theme="light"] .toggle-row,
+    [data-theme="light"] .mini-hud { background: #ffffff; }
+    [data-theme="light"] .cmd-chip { background: #f1f5fb; border-color: #cbd5e1; color: #1e293b; }
+    [data-theme="light"] .ver-pill { color: #0284c7; background: rgba(2, 132, 199, 0.1); border-color: rgba(2, 132, 199, 0.3); }
+    [data-theme="light"] .grade-pill { color: #059669; }
+    [data-theme="light"] .pace-line { color: #047857; }
+    [data-theme="light"] .rule-pill.on { color: #047857; }
     .hover-tip.visible { opacity: 1; transform: translateY(0); }
     .hover-tip-title { font-weight: 700; font-size: 12px; color: #67e8f9; margin-bottom: 3px; }
     .hover-tip-body { color: #cbd5e1; font-size: 11.5px; }
@@ -454,7 +510,8 @@
         <div>
           <div class="brand-row">
             <h1>claude-turbo</h1>
-            <span class="ver-pill">v1.1</span>
+            <span class="ver-pill">v1.2</span>
+            <span class="grade-pill" id="effGradePill" data-tip-title="Efficiency Score" data-tip="Live score (0-100) combining Prompt Cache Reuse, Haiku Subagent Routing, Active Shields, and Context Hygiene.">A+ · 96/100</span>
           </div>
           <p>Live Token Usage, Remaining Quota, Burn Forecast &amp; Efficiency Cockpit</p>
         </div>
@@ -469,10 +526,12 @@
           <option value="api">API Pay-As-You-Go</option>
         </select>
         <button id="budgetBtn" type="button" data-tip-title="Custom Quota Limits (L)" data-tip="Set custom 5-hour token limits, 7-day limits, monthly USD budget, and context window size. Shortcut: L">Custom Limits</button>
-        <button id="copySummaryBtn" type="button" data-tip-title="Copy Sanitized Summary" data-tip="Copy a clean markdown summary of your usage, cache hit rate, and tokens saved (zero personal paths or private repo names).">Copy Report</button>
+        <button id="doctorBtn" type="button" data-tip-title="Run Setup Health Check" data-tip="Verify hooks, MCP server (code-lens), Claude Desktop MCP App + menu prompts, and live statusLine right inside the UI.">Health</button>
+        <button id="copySummaryBtn" type="button" data-tip-title="Copy Sanitized Summary" data-tip="Copy a clean markdown summary of your usage, cache hit rate, Efficiency Score, and tokens saved (zero personal paths).">Copy Report</button>
         <button id="compactBtn" type="button" data-tip-title="Compact Mini-HUD (M)" data-tip="Collapse the cockpit into a single-row live token & quota bar — great inside Claude Desktop or side-by-side coding. Shortcut: M">Mini HUD</button>
         <button id="pipBtn" type="button" style="display:none;" data-tip-title="Pin Floating Mini-HUD (PiP)" data-tip="Float Claude Turbo as a Picture-in-Picture overlay inside Claude Desktop while you chat.">Pin PiP</button>
         <button id="fullscreenBtn" type="button" style="display:none;" data-tip-title="Toggle Fullscreen" data-tip="Expand Claude Turbo to fullscreen inside Claude Desktop or return to inline chat view.">Fullscreen</button>
+        <button id="themeBtn" type="button" data-tip-title="Toggle Light / Dark Theme (T)" data-tip="Switch between Obsidian Dark and Daylight Light mode (automatically syncs with Claude Desktop's theme inside the app). Shortcut: T">☀</button>
         <button id="demoBtn" type="button" data-tip-title="Demo Preview Mode (D)" data-tip="Toggle between your real local Claude Code sessions and sanitized sample data. Shortcut: D">Demo Preview</button>
         <button id="refreshBtn" type="button" data-tip-title="Refresh Now (R)" data-tip="Immediately re-scan Claude transcripts, live HUD state, and saved-token metrics. Shortcut: R">Refresh</button>
       </div>
@@ -759,7 +818,8 @@
           </div>
         </div>
 
-        <div class="card-label" style="margin-bottom: 7px;">Recent Token Savings</div>
+        <div class="card-label" style="margin-bottom: 6px;">Savings by Shield &amp; Recent Events</div>
+        <div class="savings-chips" id="savingsByKind"></div>
         <div class="feed" id="savingsFeed"></div>
       </div>
     </div>
@@ -788,6 +848,21 @@
       <div class="modal-actions">
         <button type="button" id="cancelBudgetBtn" data-tip-title="Cancel (Esc)" data-tip="Close without modifying saved quota limits.">Cancel</button>
         <button type="button" class="primary" id="saveBudgetBtn" data-tip-title="Save Custom Limits" data-tip="Save thresholds to ~/.claude-turbo/config.json and refresh all gauges immediately.">Save Limits</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Doctor Health Modal -->
+  <div class="modal-backdrop" id="doctorModal">
+    <div class="modal" style="max-width: 520px;">
+      <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:12px;">
+        <h2 style="margin:0;">⚡ claude-turbo Health Check</h2>
+        <span class="badge green" id="doctorSummaryBadge">Checking…</span>
+      </div>
+      <div id="doctorChecksList" style="max-height:340px;overflow-y:auto;"></div>
+      <div class="modal-actions">
+        <button type="button" id="rerunDoctorBtn">Re-run Checks</button>
+        <button type="button" class="primary" id="closeDoctorBtn">Close</button>
       </div>
     </div>
   </div>
@@ -908,6 +983,9 @@
         document.getElementById("pipBtn").style.display =
           ctx.availableDisplayModes.includes("pip") ? "inline-block" : "none";
       }
+      if (ctx.theme === "light" || ctx.theme === "dark") {
+        applyTheme(ctx.theme, false);
+      }
       if (ctx.displayMode) {
         state.displayMode = ctx.displayMode;
         document.getElementById("fullscreenBtn").textContent =
@@ -1013,6 +1091,19 @@
         document.getElementById("planSelect").value = snap.budget.plan;
         const badgeLabels = { pro: "Claude Pro", max5x: "Max 5x", max20x: "Max 20x", api: "API Budget" };
         document.getElementById("planBadge").textContent = badgeLabels[snap.budget.plan] || snap.budget.plan;
+      }
+
+      // Efficiency Score Grade Badge
+      const eff = snap.efficiencyScore;
+      const gradeEl = document.getElementById("effGradePill");
+      if (eff) {
+        gradeEl.textContent = `${eff.grade} · ${eff.score}/100`;
+        gradeEl.className = "grade-pill" + (eff.score < 65 ? " bad" : eff.score < 80 ? " warn" : "");
+        const b = eff.breakdown || {};
+        gradeEl.setAttribute(
+          "data-tip",
+          `Cache Reuse: ${b.cache ?? 0}/40 · Haiku Routing: ${b.routing ?? 0}/25 · Active Shields: ${b.shields ?? 0}/20 · Context Hygiene: ${b.context ?? 0}/15`
+        );
       }
 
       // Smart Insights
@@ -1287,6 +1378,29 @@
     }
 
     function renderSavingsFeed(savings) {
+      const kindBox = document.getElementById("savingsByKind");
+      const byKind = savings?.byKind || {};
+      const friendly = {
+        read_outline_intercept: "Read Outline",
+        read_duplicate_prevented: "Dup Read",
+        read_blocked_noisy: "Blocked Junk",
+        grep_capped: "Grep Cap",
+        bash_test: "Test Compress",
+        bash_git_diff: "Diff Filter",
+        bash_install: "Install Trim",
+        bash_cat_blocked: "Cat Guard",
+        mcp_outline: "MCP Outline",
+        mcp_read_symbol: "MCP Symbol",
+        mcp_read_batch: "MCP Batch",
+      };
+      const entries = Object.entries(byKind)
+        .filter(([, v]) => (v.savedTokens || 0) > 0)
+        .sort((a, b) => b[1].savedTokens - a[1].savedTokens)
+        .slice(0, 6);
+      kindBox.innerHTML = entries
+        .map(([k, v]) => `<span class="sav-chip">${esc(friendly[k] || k)}: <strong>+${fmtTok(v.savedTokens)}</strong></span>`)
+        .join("");
+
       const feed = document.getElementById("savingsFeed");
       const events = savings?.recentEvents || [];
       if (!events.length) {
@@ -1510,10 +1624,63 @@
       setTimeout(() => { chip.textContent = prev; chip.classList.remove("copied"); }, 1300);
     });
 
+    // Theme Switcher (auto-follows Claude Desktop host theme + manual toggle)
+    function applyTheme(theme, persist = true) {
+      const t = theme === "light" ? "light" : "dark";
+      document.documentElement.setAttribute("data-theme", t);
+      document.getElementById("themeBtn").textContent = t === "light" ? "☾" : "☀";
+      if (persist) {
+        try { localStorage.setItem("claude-turbo-theme", t); } catch {}
+      }
+    }
+    try {
+      const savedTheme = localStorage.getItem("claude-turbo-theme");
+      if (savedTheme === "light") applyTheme("light", false);
+    } catch {}
+    document.getElementById("themeBtn").addEventListener("click", () => {
+      const curr = document.documentElement.getAttribute("data-theme") === "light" ? "light" : "dark";
+      applyTheme(curr === "light" ? "dark" : "light", true);
+    });
+
+    // Doctor Health Check Modal
+    const doctorModal = document.getElementById("doctorModal");
+    async function runUiDoctor() {
+      doctorModal.classList.add("open");
+      const list = document.getElementById("doctorChecksList");
+      const badge = document.getElementById("doctorSummaryBadge");
+      list.innerHTML = `<div class="empty-msg">Running diagnostics…</div>`;
+      badge.className = "badge cyan";
+      badge.textContent = "Checking…";
+      try {
+        let rep;
+        if (IS_MCP_APP) rep = await mcpCallTool("turbo_run_doctor", {});
+        else rep = await (await fetch("/api/doctor")).json();
+        badge.className = rep.ok ? "badge green" : "badge red";
+        badge.textContent = `${rep.passed}/${rep.total} passed`;
+        list.innerHTML = (rep.checks || [])
+          .map(
+            (c) => `
+              <div class="doc-row">
+                <div><span class="${c.ok ? "doc-ok" : "doc-fail"}">${c.ok ? "✓" : "✗"}</span> <strong>${esc(c.label)}</strong></div>
+                <span style="color:var(--muted);font-family:var(--mono);font-size:11px;">${esc(c.detail)}</span>
+              </div>`
+          )
+          .join("");
+      } catch (err) {
+        badge.className = "badge red";
+        badge.textContent = "Error";
+        list.innerHTML = `<div class="empty-msg">${esc(err.message)}</div>`;
+      }
+    }
+    document.getElementById("doctorBtn").addEventListener("click", runUiDoctor);
+    document.getElementById("rerunDoctorBtn").addEventListener("click", runUiDoctor);
+    document.getElementById("closeDoctorBtn").addEventListener("click", () => doctorModal.classList.remove("open"));
+
     // Keyboard shortcuts (ignored when typing in inputs)
     document.addEventListener("keydown", (e) => {
-      if (e.key === "Escape" && modal.classList.contains("open")) {
+      if (e.key === "Escape") {
         modal.classList.remove("open");
+        doctorModal.classList.remove("open");
         return;
       }
       if (["INPUT", "SELECT", "TEXTAREA"].includes(document.activeElement?.tagName)) return;
@@ -1521,6 +1688,10 @@
       if (k === "r") { fetchData(); showToast("Refreshed"); }
       else if (k === "d") { state.demoMode = !state.demoMode; fetchData(); }
       else if (k === "m") setCompactMode(!state.compactMode);
+      else if (k === "t") {
+        const curr = document.documentElement.getAttribute("data-theme") === "light" ? "light" : "dark";
+        applyTheme(curr === "light" ? "dark" : "light", true);
+      }
       else if (k === "l") openBudgetModal();
       else if (["1", "2", "3", "4", "5"].includes(k)) {
         const wins = ["fiveHour", "today", "sevenDay", "thirtyDay", "allTime"];
@@ -1619,7 +1790,7 @@
         try {
           const initRes = await mcpSendRequest("ui/initialize", {
             protocolVersion: "2026-01-26",
-            appInfo: { name: "claude-turbo", version: "1.1.0" },
+            appInfo: { name: "claude-turbo", version: "1.2.0" },
             appCapabilities: {
               availableDisplayModes: ["inline", "fullscreen", "pip"],
             },

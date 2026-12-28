@@ -5,7 +5,8 @@
 import { execSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
-import { loadConfig } from "../lib/config.mjs";
+import { loadConfig, pruneStaleSessions } from "../lib/config.mjs";
+import { formatProjectMemoryLine, readProjectMemory } from "../lib/project-memory.mjs";
 
 async function readStdin() {
   const chunks = [];
@@ -58,7 +59,8 @@ async function main() {
     if (cfg.sessionOrient?.enabled === false) return;
 
     const cwd = payload.cwd || process.cwd();
-    const lines = [`[claude-turbo v1.1 orientation | dir: ${path.basename(cwd)}]`];
+    pruneStaleSessions(7);
+    const lines = [`[claude-turbo v1.2 orientation | dir: ${path.basename(cwd)}]`];
 
     const branch = safeExec("git rev-parse --abbrev-ref HEAD", cwd);
     if (branch) {
@@ -70,6 +72,9 @@ async function main() {
     const { stack, scriptsLine } = detectStack(cwd, cfg.sessionOrient?.maxScriptsShown ?? 8);
     if (stack.length > 0) lines.push(`Stack: ${stack.join(", ")}`);
     if (scriptsLine) lines.push(scriptsLine);
+
+    const memLine = formatProjectMemoryLine(readProjectMemory(cwd));
+    if (memLine) lines.push(memLine);
 
     const handoffPath = path.join(cwd, ".claude-turbo-handoff.md");
     if (fs.existsSync(handoffPath)) {
@@ -90,7 +95,7 @@ async function main() {
     }
 
     lines.push(
-      "Efficiency: Use code-lens (repo_map/file_outline/read_symbol/smart_search/impact_map) before full Read; delegate broad searches to `scout` (Haiku)."
+      "Efficiency: Use code-lens (repo_map/file_outline/read_batch/smart_search/impact_map/git_brief) before full Read; delegate broad searches to `scout` (Haiku)."
     );
 
     process.stdout.write(lines.join("\n") + "\n");

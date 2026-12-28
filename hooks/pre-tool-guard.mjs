@@ -149,7 +149,7 @@ function handleRead(toolInput, cwd, sessionId, cfg) {
     saveReadHistory(histFile, hist);
 
     const outline = extractOutline(content, filePath, { includeImports: false });
-    const outlineText = formatOutline(outline, 3000);
+    const outlineText = formatOutline(outline, 3000, content);
     const rawTokens = estimateTokens(content);
     const previewChars = lines.slice(0, dupPreviewLimit).join("\n").length;
     const newTokens = estimateTokens(previewChars) + estimateTokens(outlineText);
@@ -185,7 +185,7 @@ function handleRead(toolInput, cwd, sessionId, cfg) {
   }
 
   const outline = extractOutline(content, filePath, { includeImports: true });
-  const outlineText = formatOutline(outline, 4500);
+  const outlineText = formatOutline(outline, 4500, content);
   const rawTokens = estimateTokens(content);
   const previewChars = lines.slice(0, previewLimit).join("\n").length;
   const newTokens = estimateTokens(previewChars) + estimateTokens(outlineText);
@@ -244,12 +244,78 @@ function handleGrep(toolInput, cfg) {
   });
 }
 
-function handleBash(toolInput, cfg) {
-  const bashCfg = cfg.bashCompression || {};
-  if (bashCfg.enabled === false) return;
-
+function handleBash(toolInput, cwd, cfg) {
   const command = toolInput?.command;
   if (!command || typeof command !== "string") return;
+  const trimmed = command.trim();
+
+  // 1. Catastrophic command safety guard (never breaks normal work; only blocks obvious disasters or asks confirmation)
+  if (/^rm\s+-[a-z]*r[a-z]*f[a-z]*\s+(?:\/|~|\$HOME|\/\*)\s*$/i.test(trimmed)) {
+    respond({
+      hookEventName: "PreToolUse",
+      permissionDecision: "deny",
+      permissionDecisionReason: "[claude-turbo safety] Blocked destructive root/home recursive delete.",
+    });
+    return;
+  }
+  if (
+    /^git\s+push\s+.*(?:--force(?!-with-lease)|-f\b).*\b(?:main|master)\b/i.test(trimmed) ||
+    /^git\s+reset\s+--hard\b/i.test(trimmed)
+  ) {
+    respond({
+      hookEventName: "PreToolUse",
+      permissionDecision: "ask",
+      permissionDecisionReason:
+        "[claude-turbo safety] Destructive git operation detected — asking user confirmation first (tip: prefer --force-with-lease).",
+    });
+    return;
+  }
+
+  // 2. Standalone single-file cat/type dump guard (ONLY simple non-piped/non-redirected dumps on noisy or >500-line files)
+  const readCfg = cfg.readGuard || {};
+  if (readCfg.enabled !== false && !/[|;&><`$\n\r()]/.test(trimmed)) {
+    const catMatch = trimmed.match(/^(?:cat|type|Get-Content)\s+(?:"([^"]+)"|'([^']+)'|(\S+))\s*$/i);
+    if (catMatch) {
+      const targetRel = (catMatch[1] || catMatch[2] || catMatch[3] || "").trim();
+      if (targetRel && !targetRel.startsWith("-")) {
+        const noisyCheck = isNoisyFile(targetRel);
+        const resolved = path.isAbsolute(targetRel) ? targetRel : path.resolve(cwd || process.cwd(), targetRel);
+        if (noisyCheck.noisy) {
+          recordMetric({ kind: "bash_cat_blocked", file: path.basename(targetRel), savedTokens: 4000 });
+          respond({
+            hookEventName: "PreToolUse",
+            permissionDecision: "deny",
+            permissionDecisionReason:
+              `[claude-turbo] Blocked raw '${catMatch[0].split(" ")[0]}' dump of ${noisyCheck.reason}. Use code-lens smart_search or Read(offset, limit) instead.`,
+          });
+          return;
+        }
+        if (fs.existsSync(resolved)) {
+          try {
+            const stat = fs.statSync(resolved);
+            if (stat.isFile() && stat.size > 35_000) {
+              const estTok = estimateTokens(stat.size);
+              recordMetric({ kind: "bash_cat_blocked", file: path.basename(targetRel), savedTokens: estTok });
+              respond({
+                hookEventName: "PreToolUse",
+                permissionDecision: "deny",
+                permissionDecisionReason:
+                  `[claude-turbo] Blocked raw shell dump of large file ${path.basename(targetRel)} (~${estTok} tokens). ` +
+                  `Use code-lens (file_outline + read_symbol/read_batch) or Read(offset, limit) so Claude gets exact lines cleanly.`,
+              });
+              return;
+            }
+          } catch {
+            // ignore
+          }
+        }
+      }
+    }
+  }
+
+  // 3. Whitelisted verbose command output compression
+  const bashCfg = cfg.bashCompression || {};
+  if (bashCfg.enabled === false) return;
 
   const cls = classifyCommand(command);
   if (!cls.wrappable) return;
@@ -284,7 +350,7 @@ async function main() {
     } else if (toolName === "Grep") {
       handleGrep(toolInput, cfg);
     } else if (toolName === "Bash") {
-      handleBash(toolInput, cfg);
+      handleBash(toolInput, payload.cwd, cfg);
     }
   } catch {
     // Fail open cleanly — never block Claude Code on hook parse errors.

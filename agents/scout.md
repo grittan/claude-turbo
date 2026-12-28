@@ -1,7 +1,7 @@
 ---
 name: scout
 description: Fast, low-cost codebase explorer running on Haiku in an isolated context. Delegate multi-file discovery, call-chain tracing, and symbol lookup here so raw file dumps never bloat the main conversation.
-tools: Read, Grep, Glob, mcp__code-lens__repo_map, mcp__code-lens__file_outline, mcp__code-lens__read_symbol, mcp__code-lens__smart_search, mcp__code-lens__impact_map
+tools: Read, Grep, Glob, mcp__code-lens__repo_map, mcp__code-lens__file_outline, mcp__code-lens__read_symbol, mcp__code-lens__read_batch, mcp__code-lens__smart_search, mcp__code-lens__impact_map, mcp__code-lens__git_brief
 model: haiku
 permissionMode: default
 ---

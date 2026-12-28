@@ -2,6 +2,29 @@
 
 All notable changes to **claude-turbo** are documented in this file.
 
+## [1.2.0] — 2026-12-27
+
+### Added
+- **Batched Multi-Symbol Reads (`read_batch` MCP tool)**: Fetch up to 8 symbols or line ranges across multiple files in a **single** tool call instead of N sequential round-trips, slashing repeated-context token burn by up to 75%.
+- **One-Call Lockfile-Free Git Diff Brief (`git_brief` MCP tool)**: Summarizes current branch, recent commits, changed files, and filtered hunk headers in one tiny call while omitting lockfile/generated noise.
+- **Self-Learning Per-Project Memory (`lib/project-memory.mjs`)**: Automatically learns verified working `test`, `lint`, and `build` commands whenever Bash commands succeed, and injects them in ~15 tokens on `SessionStart` so Claude stops guessing commands.
+- **Smart Data Previews for Non-Code Files**: `file_outline` and `pre-tool-guard` now generate structured previews for CSV/TSV (columns + sample rows), JSON (key/array schema shape), and `.log`/`.txt` files (error/warning counts + last 10 tail lines) instead of empty symbol lists.
+- **O(1) Lifetime Totals (`totals.json`), Log Rotation & Stale Session Pruning**:
+  - `statusline.mjs` reads a tiny 200-byte `totals.json` in <0.5 ms instead of re-parsing the entire `metrics.jsonl` on every terminal redraw.
+  - Automatically rotates `metrics.jsonl` beyond 2,000 events while preserving lifetime totals, prunes session state files older than 7 days on `SessionStart`, and adds `node cli/turbo.mjs clean`.
+- **Standalone `cat`-Dump Guard & Destructive Bash Safety Guard**: Blocks accidental raw `cat`/`type` dumps of lockfiles or huge files (>35 KB) while never breaking pipes/redirects; blocks catastrophic `rm -rf /` deletes and asks confirmation before `git push --force main` or `git reset --hard`.
+- **Dashboard UI v1.2 Upgrades**:
+  - **Efficiency Score (0–100 / A+ grade)** badge with hover breakdown (Prompt Cache, Haiku Routing, Active Shields, Context Hygiene).
+  - **Savings Breakdown by Shield** chips (`Read Outline`, `Test Compress`, `Blocked Junk`, `Dup Read`, `Grep Cap`, `MCP Batch`, etc.) right above the live event feed.
+  - **1-Click In-UI Health Check (`Health` modal)** powered by `/api/doctor` (and `turbo_run_doctor` inside Claude Desktop).
+  - **Obsidian Dark & Daylight Light Themes** (`☀/☾`, shortcut `T`) that automatically sync with Claude Desktop's active host theme inside the embedded MCP App.
+
+### Fixed
+- **macOS / BSD Pipe Stdout Truncation Fix**: Removed eager `process.exit(0)` after large `stdout.write` calls in `mcp/code-lens.mjs` and `hooks/cmd-wrap.mjs` so 40 KB+ MCP App HTML responses drain completely before exit on macOS and Linux pipes.
+- **Cross-Platform CI Stability**: Switched `npm test` to bare `node --test` (compatible across Node 18/20/22/24/26 on Windows, macOS, and Linux) and added `concurrency: cancel-in-progress: true` to `.github/workflows/ci.yml`.
+
+---
+
 ## [1.1.0] — 2026-12-27
 
 ### Added

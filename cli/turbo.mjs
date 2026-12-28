@@ -7,7 +7,8 @@ import os from "node:os";
 import path from "node:path";
 import { compressOutput } from "../lib/cmd-compress.mjs";
 import { buildRepoMap, extractOutline, formatOutline, readSymbolSlice } from "../lib/code-analyzer.mjs";
-import { PLUGIN_ROOT, estimateTokens, getMetricsPath } from "../lib/config.mjs";
+import { PLUGIN_ROOT, estimateTokens, getStateDir, pruneStaleSessions, resetAllMetrics, rotateMetricsIfNeeded } from "../lib/config.mjs";
+import { runDoctorChecks } from "../lib/doctor.mjs";
 import { buildDashboardSnapshot, getClaudeConfigDir } from "../lib/usage-scanner.mjs";
 import { startDashboardServer } from "../ui/server.mjs";
 
@@ -374,9 +375,8 @@ function cmdUninstall(flags) {
 
 function cmdStats(flags) {
   if (flags.reset) {
-    const mp = getMetricsPath();
-    if (fs.existsSync(mp)) fs.unlinkSync(mp);
-    console.log("Cleared claude-turbo savings metrics.");
+    resetAllMetrics();
+    console.log("Cleared claude-turbo savings metrics and totals.");
     return;
   }
 
@@ -390,8 +390,9 @@ function cmdStats(flags) {
   const q5 = snap.quotas.fiveHour;
   const q7 = snap.quotas.sevenDay;
   const mb = snap.quotas.monthlyBudget;
+  const eff = snap.efficiencyScore;
 
-  console.log("⚡ claude-turbo — Usage & Remaining Quota Summary\n");
+  console.log(`⚡ claude-turbo v1.2 — Usage & Remaining Quota Summary${eff ? ` | Efficiency: ${eff.grade} (${eff.score}/100)` : ""}\n`);
   console.log(`Active Context : ${bar(ctx.usedPercent)} ${ctx.usedPercent}% used | ${fmtTok(ctx.remainingTokens)} left (${ctx.model})`);
   console.log(`5-Hour Quota   : ${bar(q5.usedPercent)} ${q5.usedPercent}% used | ${q5.remainingPercent}% left (~${fmtTok(q5.remainingTokensEst)})`);
   if (snap.burnRate?.message) {
@@ -412,81 +413,38 @@ function cmdStats(flags) {
   console.log(`\nLive Web UI: node "${path.join(PLUGIN_ROOT, "cli", "turbo.mjs")}" ui --open`);
 }
 
-function cmdDoctor() {
-  console.log("⚡ claude-turbo doctor\n");
-  let failed = 0;
-  const check = (label, ok, detail = "") => {
-    console.log(`  ${ok ? "✓" : "✗"} ${label}${detail ? ` — ${detail}` : ""}`);
-    if (!ok) failed++;
-  };
-
-  const nodeMajor = Number(process.versions.node.split(".")[0]);
-  check("Node.js runtime", nodeMajor >= 18, `v${process.versions.node}`);
-
-  for (const rel of [
-    ".claude-plugin/plugin.json",
-    ".mcp.json",
-    "hooks/hooks.json",
-    "config.default.json",
-    "templates/settings.deny.json",
-  ]) {
-    try {
-      JSON.parse(fs.readFileSync(path.join(PLUGIN_ROOT, rel), "utf8"));
-      check(`Manifest ${rel}`, true, "valid JSON");
-    } catch (err) {
-      check(`Manifest ${rel}`, false, err.message);
-    }
+function cmdDoctor(flags = {}) {
+  const report = runDoctorChecks({ skipSubprocess: false });
+  if (flags.json) {
+    console.log(JSON.stringify(report, null, 2));
+    if (!report.ok) process.exit(1);
+    return;
   }
+  console.log(`⚡ claude-turbo v${report.version} doctor\n`);
+  for (const c of report.checks) {
+    console.log(`  ${c.ok ? "✓" : "✗"} ${c.label}${c.detail ? ` — ${c.detail}` : ""}`);
+  }
+  console.log(`\n${report.ok ? "All core checks passed!" : "Some core checks failed."} (${report.passed}/${report.total})`);
+  if (!report.ok) process.exit(1);
+}
 
-  // Live MCP handshake + MCP Apps UI resource test
-  const mcpProbe = spawnSync(process.execPath, [path.join(PLUGIN_ROOT, "mcp", "code-lens.mjs")], {
-    input:
-      JSON.stringify({ jsonrpc: "2.0", id: 1, method: "initialize", params: { protocolVersion: "2025-03-26" } }) +
-      "\n" +
-      JSON.stringify({ jsonrpc: "2.0", id: 2, method: "tools/list" }) +
-      "\n" +
-      JSON.stringify({ jsonrpc: "2.0", id: 3, method: "resources/read", params: { uri: "ui://claude-turbo/dashboard" } }) +
-      "\n",
-    encoding: "utf8",
-    timeout: 5000,
-  });
-  let mcpOk = false;
-  let mcpAppOk = false;
-  let toolCount = 0;
-  if (mcpProbe.status === 0 && mcpProbe.stdout) {
-    const lines = mcpProbe.stdout.trim().split(/\r?\n/);
+function cmdClean() {
+  const prunedSessions = pruneStaleSessions(7);
+  const rotated = rotateMetricsIfNeeded();
+  const cacheFile = path.join(getStateDir(), "cache", "outline-cache.json");
+  let clearedCache = false;
+  if (fs.existsSync(cacheFile)) {
     try {
-      const r1 = JSON.parse(lines[0]);
-      const r2 = JSON.parse(lines[1]);
-      const r3 = JSON.parse(lines[2]);
-      toolCount = r2?.result?.tools?.length || 0;
-      const hasImpact = (r2?.result?.tools || []).some((t) => t.name === "impact_map");
-      mcpOk = r1?.result?.serverInfo?.name === "code-lens" && toolCount >= 10 && hasImpact;
-      const uiContent = r3?.result?.contents?.[0];
-      mcpAppOk = uiContent?.mimeType === "text/html;profile=mcp-app" && String(uiContent?.text || "").includes("ui/initialize");
+      fs.unlinkSync(cacheFile);
+      clearedCache = true;
     } catch {
-      mcpOk = false;
-      mcpAppOk = false;
+      // ignore
     }
   }
-  check("MCP server code-lens handshake", mcpOk, `${toolCount} tools exposed (incl. impact_map)`);
-  check("Claude Desktop MCP App UI resource", mcpAppOk, "ui://claude-turbo/dashboard ready");
-
-  // Live statusLine probe
-  const stProbe = spawnSync(process.execPath, [path.join(PLUGIN_ROOT, "hooks", "statusline.mjs")], {
-    input: JSON.stringify({
-      model: { display_name: "Sonnet" },
-      context_window: { used_percentage: 25, context_window_size: 200000 },
-      rate_limits: { five_hour: { used_percentage: 10, resets_at: Math.floor(Date.now() / 1000) + 3600 } },
-    }),
-    encoding: "utf8",
-    timeout: 5000,
-    env: { ...process.env, CLAUDE_TURBO_STATE_DIR: path.join(os.tmpdir(), "claude-turbo-doctor-state") },
-  });
-  check("Live statusLine HUD script", stProbe.status === 0 && stProbe.stdout.includes("150.0k left"), "rendered cleanly");
-
-  console.log(`\n${failed === 0 ? "All checks passed!" : `${failed} check(s) failed.`}`);
-  if (failed > 0) process.exit(1);
+  console.log("⚡ claude-turbo clean complete");
+  console.log(`  ✓ Pruned stale session files (>7d): ${prunedSessions}`);
+  console.log(`  ✓ Compacted metrics log           : ${rotated ? "yes (lifetime totals preserved)" : "already compact"}`);
+  console.log(`  ✓ Reset outline disk cache        : ${clearedCache ? "yes" : "none present"}`);
 }
 
 function cmdBenchmark(flags) {
@@ -621,7 +579,8 @@ Commands:
   install --project <dir>         Install into a single project instead of ~/.claude
           [--dry-run]             Preview install/uninstall without writing files
   uninstall [--global|--project]  Cleanly remove only claude-turbo entries
-  doctor                          Verify manifests, MCP handshake, and statusLine health
+  doctor [--json]                 Verify manifests, MCP App handshake, prompts & statusLine
+  clean                           Prune stale >7d sessions, rotate metrics log & reset outline cache
   benchmark [dir]                 Measure real token reduction on any codebase
 `);
 }
@@ -637,7 +596,8 @@ async function main() {
   if (sub === "install") return cmdInstall(flags);
   if (sub === "uninstall") return cmdUninstall(flags);
   if (sub === "stats") return cmdStats(flags);
-  if (sub === "doctor") return cmdDoctor();
+  if (sub === "doctor") return cmdDoctor(flags);
+  if (sub === "clean") return cmdClean();
   if (sub === "benchmark") return cmdBenchmark(flags);
   if (sub === "ui") return await cmdUi(flags);
 

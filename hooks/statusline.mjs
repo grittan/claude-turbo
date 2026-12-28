@@ -5,7 +5,7 @@
 // 2) Renders a crisp, color-coded one-line terminal HUD right inside Claude Code
 //    showing exact context used/left, rate-limit quota left + reset countdown, and tokens saved.
 
-import { readMetrics } from "../lib/config.mjs";
+import { readTotals } from "../lib/config.mjs";
 import { writeLiveState } from "../lib/usage-scanner.mjs";
 
 async function readStdin() {
@@ -83,8 +83,8 @@ async function main() {
       parts.push(`7d ${colorPct(u7, `${left7}% left`)}`);
     }
 
-    const metrics = readMetrics();
-    const totalSaved = metrics.reduce((sum, m) => sum + Number(m.savedTokens || 0), 0);
+    const totals = readTotals();
+    const totalSaved = totals.totalSavedTokens || 0;
     if (totalSaved > 0) {
       parts.push(`\x1b[35mSaved ${fmtK(totalSaved)}\x1b[0m`);
     }

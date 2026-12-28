@@ -47,7 +47,7 @@ export function analyzePromptForWorkflows(prompt, options = {}) {
     !/\/plan-first\b/i.test(text)
   ) {
     hints.push(
-      "Auto /plan-first: If this touches >2 files or has architectural impact, orient cheaply via code-lens/scout and present a concise plan (files, symbols, verification command) before editing."
+      "Auto /plan-first: If this touches >2 files or has architectural impact, orient cheaply via code-lens (impact_map/read_batch) or `scout` and present a concise plan before editing."
     );
   }
 
@@ -59,9 +59,10 @@ export function analyzePromptForWorkflows(prompt, options = {}) {
     const handoffPct = auto.handoffContextPercent ?? 60;
 
     if ((liveFresh && usedPct >= handoffPct) || SWITCH_TASK_RX.test(text)) {
+      const urgent = liveFresh && usedPct >= 80;
       const reason =
         liveFresh && usedPct >= handoffPct
-          ? `Context is at ${Math.round(usedPct)}%`
+          ? `${urgent ? "URGENT: " : ""}Context is at ${Math.round(usedPct)}%`
           : "Task switch detected";
       hints.push(
         `Auto /handoff (${reason}): Save a compact .claude-turbo-handoff.md checkpoint at the next clean boundary, then ASK THE USER FOR PERMISSION before suggesting or running /clear (never clear without asking first).`

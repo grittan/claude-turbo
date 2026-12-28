@@ -115,8 +115,9 @@ function main() {
     });
   }
 
-  process.stdout.write(finalOut + "\n");
-  process.exit(exitCode);
+  process.stdout.write(finalOut + "\n", () => {
+    process.exit(exitCode);
+  });
 }
 
 main();

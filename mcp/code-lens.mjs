@@ -7,10 +7,12 @@ import fs from "node:fs";
 import path from "node:path";
 import readline from "node:readline";
 import {
+  buildGitBrief,
   buildImpactMap,
   buildRepoMap,
   extractOutline,
   formatOutline,
+  readBatchSymbols,
   readSymbolSlice,
   smartSearch,
 } from "../lib/code-analyzer.mjs";
@@ -22,11 +24,12 @@ import {
   updateBudgetAction,
   updateSettingsAction,
 } from "../lib/dashboard-actions.mjs";
+import { runDoctorChecks } from "../lib/doctor.mjs";
 import { buildDashboardSnapshot } from "../lib/usage-scanner.mjs";
 
 const SERVER_INFO = {
   name: "code-lens",
-  version: "1.1.0",
+  version: "1.2.0",
 };
 
 export const DASHBOARD_UI_URI = "ui://claude-turbo/dashboard";
@@ -121,6 +124,43 @@ const TOOLS = [
     },
   },
   {
+    name: "read_batch",
+    description:
+      "Read up to 8 symbols or line ranges across multiple files in ONE tool call instead of N sequential reads—cuts multi-turn context re-send costs up to 75%.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        targets: {
+          type: "array",
+          description: "Array of { path, symbol?, start_line?, end_line? } (1-8 items).",
+          items: {
+            type: "object",
+            properties: {
+              path: { type: "string" },
+              symbol: { type: "string" },
+              start_line: { type: "integer" },
+              end_line: { type: "integer" },
+            },
+            required: ["path"],
+          },
+        },
+      },
+      required: ["targets"],
+    },
+  },
+  {
+    name: "git_brief",
+    description:
+      "One-call lockfile-free git working tree summary: branch, recent commits, changed files, and hunk headers without flooding context with huge diffs.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        path: { type: "string", description: "Repository directory (defaults to cwd)." },
+        include_diff: { type: "boolean", description: "Include lockfile-filtered hunk headers (default true)." },
+      },
+    },
+  },
+  {
     name: "show_dashboard",
     title: "Claude Turbo Dashboard",
     description:
@@ -189,6 +229,12 @@ const TOOLS = [
     inputSchema: { type: "object", properties: {} },
     _meta: { ui: { visibility: ["app"] } },
   },
+  {
+    name: "turbo_run_doctor",
+    description: "Run claude-turbo setup health checks from the UI.",
+    inputSchema: { type: "object", properties: {} },
+    _meta: { ui: { visibility: ["app"] } },
+  },
 ];
 
 function send(msg) {
@@ -238,6 +284,11 @@ function handleToolCall(name, args = {}) {
       return { content: [{ type: "text", text: "Reset claude-turbo savings metrics." }], structuredContent: snap };
     }
 
+    if (name === "turbo_run_doctor") {
+      const report = runDoctorChecks({ skipSubprocess: true });
+      return { content: [{ type: "text", text: `Doctor: ${report.passed}/${report.total} checks passed.` }], structuredContent: report };
+    }
+
     if (name === "repo_map") {
       const target = resolveTargetPath(args.path);
       if (!fs.existsSync(target)) {
@@ -260,7 +311,7 @@ function handleToolCall(name, args = {}) {
       const outline = extractOutline(content, target, {
         includeImports: args.include_imports ?? true,
       });
-      const text = formatOutline(outline);
+      const text = formatOutline(outline, 6000, content);
       const saved = Math.max(0, estimateTokens(content) - estimateTokens(text));
       if (saved > 50) {
         recordMetric({
@@ -321,6 +372,27 @@ function handleToolCall(name, args = {}) {
         return { isError: true, content: [{ type: "text", text: `File not found: ${target}` }] };
       }
       const text = buildImpactMap(root, target, { symbol: args.symbol ?? null });
+      return { content: [{ type: "text", text }] };
+    }
+
+    if (name === "read_batch") {
+      const batch = readBatchSymbols(args.targets, resolveTargetPath);
+      const saved = Math.max(0, estimateTokens(batch.rawChars) - estimateTokens(batch.compressedChars));
+      if (saved > 50) {
+        recordMetric({
+          kind: "mcp_read_batch",
+          file: `${Array.isArray(args.targets) ? args.targets.length : 0} targets`,
+          rawTokens: estimateTokens(batch.rawChars),
+          compressedTokens: estimateTokens(batch.compressedChars),
+          savedTokens: saved,
+        });
+      }
+      return { content: [{ type: "text", text: batch.text }] };
+    }
+
+    if (name === "git_brief") {
+      const target = resolveTargetPath(args.path);
+      const text = buildGitBrief(target, { includeDiff: args.include_diff ?? true });
       return { content: [{ type: "text", text }] };
     }
 
@@ -498,4 +570,7 @@ rl.on("line", (line) => {
   }
 });
 
-rl.on("close", () => process.exit(0));
+rl.on("close", () => {
+  process.exitCode = 0;
+  process.stdout.end();
+});
