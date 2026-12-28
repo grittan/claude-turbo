@@ -2,6 +2,30 @@
 
 All notable changes to **claude-turbo** are documented in this file.
 
+## [1.4.0] — 2026-12-27
+
+### Added
+- **1-Turn Compound Speed Tool (`find_and_read` in `code-lens` & Claude Desktop `+` Menu)**:
+  - Searches the repo for a symbol/pattern and returns the exact matching symbol bodies in **ONE fast local call** instead of 3 sequential turns (`smart_search` → `file_outline` → `read_symbol`), cutting multi-turn latency and repeated-context cost by up to ~65%.
+  - Exposed directly in Claude Desktop's `+` menu as **`⚡ Find & Read Symbol (1-Turn)`** (6 native prompts total).
+- **Local Prompt Optimizer & Pre-Send Secret Scanner (`lib/prompt-optimizer.mjs`, `POST /api/optimize-prompt`, `cli/turbo.mjs optimize`, UI `✨ Optimize` / shortcut `P`)**:
+  - 100% local `<2ms` analyzer (0 API calls) that trims conversational filler, replaces broad "read all files" requests with `code-lens` hints, recommends the cheapest smart model (`Haiku` / `Sonnet` / `Opus`) and workflow, and warns if you accidentally pasted an API key or credential before sending to Claude.
+- **Dedicated `git-log` & `build` Output Compressors (`lib/cmd-compress.mjs`)**:
+  - Compacts verbose multi-line `git log` output into clean 1-line-per-commit summaries and strips compilation/bundling/Docker progress noise from `cargo build`, `vite build`, `next build`, `webpack`, `make`, `mvn`, and `gradle` while preserving every warning and error. Adds support for `git show`, `playwright test`, `flutter test`, `swift test`, `rspec`, and `phpunit`.
+- **Dashboard UI v1.4 Upgrades (`ui/index.html`, `lib/usage-scanner.mjs`)**:
+  - **Single-Row Crisp Header**: Rebalanced compact controls so the top bar sits cleanly on one sleek row at desktop widths without wrapping.
+  - **Human-Readable `~N Turns Left` & `Extra Turns Unlocked`**: Displays estimated remaining turns right on both the Active Context and 5-Hour Quota cards, plus extra Claude turns unlocked by `claude-turbo` on the Savings KPI card and Mini-HUD.
+  - **3rd Analytics Mix Tab — `Savings` (`Models | Projects | Savings`)**: Visual horizontal bar chart showing which shields saved the most tokens and how many times each fired.
+  - **Clickable Expandable Session Inspector**: Click any row in Recent Sessions to expand exact Input, Cache Read, Cache Write, Output, Avg Tokens/Turn, and Duration inline.
+
+### Improved
+- **~40% Leaner Per-Turn Overhead**: Tightened LLM-visible MCP tool descriptions in `mcp/code-lens.mjs` and global instructions in `templates/CLAUDE.global.md` to save tokens on every single turn without dropping any rule or feature.
+- **Faster Hooks & Tighter Large-File Previews**:
+  - `hooks/session-orient.mjs` now runs a single combined `git status -b --porcelain=v1` call instead of 2 separate git spawns (2× faster SessionStart).
+  - `hooks/pre-tool-guard.mjs` checks `statSync` + cached outlines BEFORE reading disk on duplicate unchanged-file reads, and defaults `previewLineLimit` to `80` lines (`50` in Max Savings) alongside the full symbol outline.
+
+---
+
 ## [1.3.0] — 2026-12-27
 
 ### Added

@@ -15,6 +15,7 @@ import {
   updateSettingsAction,
 } from "../lib/dashboard-actions.mjs";
 import { runDoctorChecks } from "../lib/doctor.mjs";
+import { optimizePrompt } from "../lib/prompt-optimizer.mjs";
 import { buildDashboardSnapshot } from "../lib/usage-scanner.mjs";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -113,7 +114,7 @@ export function startDashboardServer(options = {}) {
         sendJson(res, 200, {
           ok: true,
           service: "claude-turbo-ui",
-          version: "1.3.0",
+          version: "1.4.0",
           port: typeof addr === "object" ? addr?.port : port,
         });
         return;
@@ -178,6 +179,12 @@ export function startDashboardServer(options = {}) {
         return;
       }
 
+      if (req.method === "POST" && url.pathname === "/api/optimize-prompt") {
+        const body = await readJsonBody(req);
+        sendJson(res, 200, optimizePrompt(body.prompt || ""));
+        return;
+      }
+
       sendJson(res, 404, { error: "Not found" });
     } catch (err) {
       sendJson(res, 500, { error: err.message });
@@ -220,7 +227,7 @@ if (isMain) {
   const port = portArgIdx >= 0 ? Number(process.argv[portArgIdx + 1]) : Number(process.env.PORT || 4319);
   startDashboardServer({ port })
     .then(({ url }) => {
-      console.log(`⚡ claude-turbo v1.1 Dashboard running at ${url} (SSE live stream enabled)`);
+      console.log(`⚡ claude-turbo v1.4 Dashboard running at ${url} (SSE live stream enabled)`);
       console.log(`   Press Ctrl+C to stop.`);
     })
     .catch((err) => {

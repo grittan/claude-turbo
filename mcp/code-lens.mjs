@@ -11,6 +11,7 @@ import {
   buildImpactMap,
   buildRepoMap,
   extractOutline,
+  findAndReadSymbols,
   formatOutline,
   readBatchSymbols,
   readSymbolSlice,
@@ -26,11 +27,12 @@ import {
   updateSettingsAction,
 } from "../lib/dashboard-actions.mjs";
 import { runDoctorChecks } from "../lib/doctor.mjs";
+import { optimizePrompt } from "../lib/prompt-optimizer.mjs";
 import { buildDashboardSnapshot } from "../lib/usage-scanner.mjs";
 
 const SERVER_INFO = {
   name: "code-lens",
-  version: "1.3.0",
+  version: "1.4.0",
 };
 
 export const DASHBOARD_UI_URI = "ui://claude-turbo/dashboard";
@@ -53,87 +55,94 @@ const RESOURCES = [
 const TOOLS = [
   {
     name: "repo_map",
-    description:
-      "Compact gitignore-aware repo map with cached line counts and top-level symbols. Use first to orient in a codebase instead of running many ls/glob/Read calls.",
+    description: "Gitignore-aware repo map with cached line counts, top symbols, scripts & verified cmds.",
     inputSchema: {
       type: "object",
       properties: {
-        path: { type: "string", description: "Root directory (defaults to cwd)." },
-        max_depth: { type: "integer", description: "Max directory depth (default 4)." },
-        max_files: { type: "integer", description: "Max files to list (default 120)." },
-        include_symbols: { type: "boolean", description: "Include top-level symbols (default true)." },
+        path: { type: "string", description: "Root dir (default cwd)." },
+        max_depth: { type: "integer", description: "Max depth (default 4)." },
+        max_files: { type: "integer", description: "Max files (default 120)." },
+        include_symbols: { type: "boolean", description: "Include symbols (default true)." },
       },
     },
   },
   {
     name: "file_outline",
-    description:
-      "Extract structural outline (imports, decorators, classes, functions, methods, headings + exact line ranges) without reading full bodies. Cuts file read tokens 80-95%.",
+    description: "Structural outline (symbols + line ranges) or CSV/JSON/log preview. Cuts read tokens 80-95%.",
     inputSchema: {
       type: "object",
       properties: {
-        path: { type: "string", description: "Path to the file." },
-        include_imports: { type: "boolean", description: "Include import summary (default true)." },
+        path: { type: "string", description: "File path." },
+        include_imports: { type: "boolean", description: "Include imports (default true)." },
       },
       required: ["path"],
     },
   },
   {
     name: "read_symbol",
-    description:
-      "Read only a specific symbol (function/class/method/section) or exact line range from a file with line numbers. Use after file_outline instead of reading whole files.",
+    description: "Read one symbol (function/class/method) or exact line slice with line numbers.",
     inputSchema: {
       type: "object",
       properties: {
-        path: { type: "string", description: "Path to the file." },
-        symbol: { type: "string", description: "Symbol name (e.g. 'parseConfig' or 'Router.handle')." },
-        start_line: { type: "integer", description: "1-indexed start line (if not querying by symbol)." },
-        end_line: { type: "integer", description: "1-indexed end line (optional)." },
-        context_lines: { type: "integer", description: "Extra context lines around symbol (default 2)." },
+        path: { type: "string", description: "File path." },
+        symbol: { type: "string", description: "Symbol name (e.g. 'Class.method')." },
+        start_line: { type: "integer" },
+        end_line: { type: "integer" },
+        context_lines: { type: "integer", description: "Extra context lines (default 2)." },
       },
       required: ["path"],
     },
   },
   {
-    name: "smart_search",
-    description:
-      "Token-budgeted, gitignore-aware codebase search that skips binaries/minified lines, ranks source files above tests/docs, and groups results by file.",
+    name: "find_and_read",
+    description: "Search for a symbol/pattern and return matching symbol bodies in ONE fast turn (replaces search+outline+read).",
     inputSchema: {
       type: "object",
       properties: {
-        query: { type: "string", description: "Text or regex pattern to search for." },
-        path: { type: "string", description: "Directory to search (defaults to cwd)." },
-        regex: { type: "boolean", description: "Treat query as regex (default false)." },
-        file_glob: { type: "string", description: "Optional glob filter (e.g. '*.ts,*.tsx')." },
-        max_results: { type: "integer", description: "Max matches shown (default 40)." },
+        query: { type: "string", description: "Symbol name or search string." },
+        path: { type: "string", description: "Search root dir (default cwd)." },
+        file_glob: { type: "string", description: "Optional glob (e.g. '*.ts,*.mjs')." },
+        max_matches: { type: "integer", description: "Max symbol matches to return (1-6, default 3)." },
+      },
+      required: ["query"],
+    },
+  },
+  {
+    name: "smart_search",
+    description: "Gitignore-aware search skipping binaries/minified lines; ranks definitions [def] & source files first.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        query: { type: "string", description: "Text or regex." },
+        path: { type: "string", description: "Dir (default cwd)." },
+        regex: { type: "boolean" },
+        file_glob: { type: "string", description: "Glob filter (e.g. '*.ts')." },
+        max_results: { type: "integer", description: "Max hits (default 40)." },
       },
       required: ["query"],
     },
   },
   {
     name: "impact_map",
-    description:
-      "Compute blast radius before refactoring: finds all source importers, symbol callers, and related test files in one fast call so edits never break downstream callers.",
+    description: "Blast-radius check before refactors: lists importers, symbol callers, and related tests in one call.",
     inputSchema: {
       type: "object",
       properties: {
-        path: { type: "string", description: "Target file path being modified." },
-        symbol: { type: "string", description: "Optional specific symbol name to trace callers for." },
-        root: { type: "string", description: "Repository root directory (defaults to cwd)." },
+        path: { type: "string", description: "Target file." },
+        symbol: { type: "string", description: "Optional symbol name." },
+        root: { type: "string", description: "Repo root (default cwd)." },
       },
       required: ["path"],
     },
   },
   {
     name: "read_batch",
-    description:
-      "Read up to 8 symbols or line ranges across multiple files in ONE tool call instead of N sequential reads—cuts multi-turn context re-send costs up to 75%.",
+    description: "Read 1-8 symbols/line ranges across multiple files in ONE call (cuts multi-turn context cost up to 75%).",
     inputSchema: {
       type: "object",
       properties: {
         targets: {
           type: "array",
-          description: "Array of { path, symbol?, start_line?, end_line? } (1-8 items).",
           items: {
             type: "object",
             properties: {
@@ -151,25 +160,23 @@ const TOOLS = [
   },
   {
     name: "git_brief",
-    description:
-      "One-call lockfile-free git working tree summary: branch, recent commits, changed files, and hunk headers without flooding context with huge diffs.",
+    description: "Lockfile-free git working tree summary: branch, commits, changed files, hunk headers & learned cmds.",
     inputSchema: {
       type: "object",
       properties: {
-        path: { type: "string", description: "Repository directory (defaults to cwd)." },
-        include_diff: { type: "boolean", description: "Include lockfile-filtered hunk headers (default true)." },
+        path: { type: "string", description: "Repo dir (default cwd)." },
+        include_diff: { type: "boolean", description: "Include hunk headers (default true)." },
       },
     },
   },
   {
     name: "show_dashboard",
     title: "Claude Turbo Dashboard",
-    description:
-      "Open the interactive Claude Turbo Token Usage, Remaining Quota, Burn-Rate & Optimizer Controls UI directly inside Claude.",
+    description: "Open interactive Claude Turbo Token Usage, Quota Left, Burn Forecast & Controls UI inside Claude.",
     inputSchema: {
       type: "object",
       properties: {
-        demo: { type: "boolean", description: "Show sample demo data instead of local transcripts (default false)." },
+        demo: { type: "boolean", description: "Use sample demo data (default false)." },
       },
     },
     _meta: {
@@ -182,13 +189,13 @@ const TOOLS = [
   // App-only backend tools (hidden from LLM context — 0 extra startup tokens)
   {
     name: "turbo_get_snapshot",
-    description: "Fetch live or demo token usage snapshot for the Claude Turbo UI.",
+    description: "Fetch token usage snapshot for UI.",
     inputSchema: { type: "object", properties: { demo: { type: "boolean" } } },
     _meta: { ui: { visibility: ["app"] } },
   },
   {
     name: "turbo_update_budget",
-    description: "Update Claude plan preset or custom token/USD limits from the Claude Turbo UI.",
+    description: "Update plan preset or quota limits from UI.",
     inputSchema: {
       type: "object",
       properties: {
@@ -203,7 +210,7 @@ const TOOLS = [
   },
   {
     name: "turbo_update_settings",
-    description: "Toggle claude-turbo optimizer hooks and workflow thresholds from the UI.",
+    description: "Toggle optimizer shields & workflow thresholds from UI.",
     inputSchema: {
       type: "object",
       properties: {
@@ -227,25 +234,37 @@ const TOOLS = [
   },
   {
     name: "turbo_reset_metrics",
-    description: "Clear claude-turbo saved-token telemetry log from the UI.",
+    description: "Clear saved-token log from UI.",
     inputSchema: { type: "object", properties: {} },
     _meta: { ui: { visibility: ["app"] } },
   },
   {
     name: "turbo_run_doctor",
-    description: "Run claude-turbo setup health checks from the UI.",
+    description: "Run health checks from UI.",
     inputSchema: { type: "object", properties: {} },
     _meta: { ui: { visibility: ["app"] } },
   },
   {
     name: "turbo_set_mode",
-    description: "Switch Claude Turbo operating mode preset (balanced, max-savings, gentle) from the UI.",
+    description: "Switch operating mode preset from UI.",
     inputSchema: {
       type: "object",
       properties: {
         mode: { type: "string", enum: ["balanced", "max-savings", "gentle"] },
       },
       required: ["mode"],
+    },
+    _meta: { ui: { visibility: ["app"] } },
+  },
+  {
+    name: "turbo_optimize_prompt",
+    description: "Analyze & optimize a draft prompt locally from UI.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        prompt: { type: "string" },
+      },
+      required: ["prompt"],
     },
     _meta: { ui: { visibility: ["app"] } },
   },
@@ -308,6 +327,11 @@ function handleToolCall(name, args = {}) {
       return { content: [{ type: "text", text: `Switched claude-turbo mode to ${snap.mode}.` }], structuredContent: snap };
     }
 
+    if (name === "turbo_optimize_prompt") {
+      const res = optimizePrompt(args.prompt || "");
+      return { content: [{ type: "text", text: res.optimizedPrompt }], structuredContent: res };
+    }
+
     if (name === "repo_map") {
       const target = resolveTargetPath(args.path);
       if (!fs.existsSync(target)) {
@@ -368,6 +392,29 @@ function handleToolCall(name, args = {}) {
         });
       }
       return { isError: !slice.found, content: [{ type: "text", text: slice.text }] };
+    }
+
+    if (name === "find_and_read") {
+      const target = resolveTargetPath(args.path);
+      if (!fs.existsSync(target)) {
+        return { isError: true, content: [{ type: "text", text: `Path not found: ${target}` }] };
+      }
+      const res = findAndReadSymbols(target, {
+        query: args.query,
+        fileGlob: args.file_glob ?? null,
+        maxMatches: args.max_matches ?? 3,
+      });
+      const saved = Math.max(0, estimateTokens(res.rawChars) - estimateTokens(res.compressedChars));
+      if (res.matchCount > 0 && saved > 50) {
+        recordMetric({
+          kind: "mcp_find_and_read",
+          file: String(args.query || "").slice(0, 48),
+          rawTokens: estimateTokens(res.rawChars),
+          compressedTokens: estimateTokens(res.compressedChars),
+          savedTokens: saved,
+        });
+      }
+      return { content: [{ type: "text", text: res.text }] };
     }
 
     if (name === "smart_search") {
@@ -438,6 +485,21 @@ function handleReadResource(uri) {
       ],
     };
   }
+  if (name === "claude-turbo-find") {
+    const sym = String(args?.symbol || "").trim();
+    return {
+      description: "Find and read symbol implementation in one fast code-lens call.",
+      messages: [
+        {
+          role: "user",
+          content: {
+            type: "text",
+            text: `Call code-lens \`find_and_read\` with query="${sym}" and briefly explain how it works and where it is used.`,
+          },
+        },
+      ],
+    };
+  }
   return null;
 }
 
@@ -479,6 +541,14 @@ const PROMPTS = [
     description: "Switch Claude Turbo's token-saving & guardrail intensity preset right from Claude's + menu.",
     arguments: [
       { name: "mode", description: "One of: balanced, max-savings, gentle (default: balanced).", required: false },
+    ],
+  },
+  {
+    name: "claude-turbo-find",
+    title: "⚡ Find & Read Symbol (1-Turn)",
+    description: "Locate and read a function, class, or symbol implementation in ONE fast code-lens call.",
+    arguments: [
+      { name: "symbol", description: "Function, class, or identifier to locate and read.", required: true },
     ],
   },
 ];
@@ -565,6 +635,21 @@ function handleGetPrompt(name, args = {}) {
         messages: [{ role: "user", content: { type: "text", text: `Explain claude-turbo modes (balanced, max-savings, gentle). Error: ${err.message}` } }],
       };
     }
+  }
+  if (name === "claude-turbo-find") {
+    const sym = String(args?.symbol || "").trim();
+    return {
+      description: "Find and read symbol implementation in one fast code-lens call.",
+      messages: [
+        {
+          role: "user",
+          content: {
+            type: "text",
+            text: `Call code-lens \`find_and_read\` with query="${sym}" and briefly explain how it works and where it is used.`,
+          },
+        },
+      ],
+    };
   }
   return null;
 }

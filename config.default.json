@@ -5,7 +5,7 @@
     "blockNoisyFiles": true,
     "outlineThresholdLines": 400,
     "outlineThresholdBytes": 28000,
-    "previewLineLimit": 120
+    "previewLineLimit": 80
   },
   "secretGuard": {
     "enabled": true,

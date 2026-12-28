@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>claude-turbo v1.3 — Token Usage &amp; Quota Cockpit</title>
+  <title>claude-turbo v1.4 — Token Usage &amp; Quota Cockpit</title>
   <style>
     :root {
       --bg: #0b0f17;
@@ -90,11 +90,11 @@
     }
     .brand p { font-size: 12.5px; color: var(--muted); }
 
-    .controls { display: flex; flex-wrap: wrap; align-items: center; gap: 7px; }
+    .controls { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
 
     .pill {
       display: inline-flex; align-items: center; gap: 6px;
-      font-size: 12px; padding: 5px 10px; border-radius: 999px;
+      font-size: 11.5px; padding: 5px 9px; border-radius: 999px;
       background: var(--surface); border: 1px solid var(--border); color: var(--muted);
     }
 
@@ -108,18 +108,26 @@
 
     @keyframes pulse { 0%, 100% { opacity: 1; } 50% { opacity: 0.4; } }
 
-    select, button, input[type="text"], input[type="number"] {
+    select, button, input[type="text"], input[type="number"], textarea {
       background: var(--surface);
       color: var(--text);
       border: 1px solid var(--border);
       border-radius: 9px;
-      padding: 7px 11px;
-      font-size: 12.5px;
+      padding: 6px 10px;
+      font-size: 12px;
       font-family: inherit;
       transition: border-color 0.15s, background 0.15s;
     }
     select, button { cursor: pointer; }
     select:hover, button:hover { border-color: #3d5278; background: var(--surface-2); }
+    button.accent-soft {
+      border-color: rgba(6, 182, 212, 0.45);
+      background: rgba(6, 182, 212, 0.12);
+      color: #67e8f9;
+      font-weight: 600;
+    }
+    button.accent-soft:hover { background: rgba(6, 182, 212, 0.22); border-color: var(--cyan); }
+    [data-theme="light"] button.accent-soft { color: #0369a1; background: rgba(2, 132, 199, 0.1); border-color: rgba(2, 132, 199, 0.35); }
     button.active {
       border-color: var(--violet);
       background: rgba(139, 92, 246, 0.18);
@@ -260,7 +268,39 @@
     .ring-sub { font-size: 10px; color: var(--muted); text-transform: uppercase; letter-spacing: 0.05em; }
 
     .gauge-info { flex: 1; min-width: 0; }
-    .big-left { font-size: 23px; font-weight: 800; letter-spacing: -0.02em; font-family: var(--mono); margin-bottom: 4px; }
+    .big-left { font-size: 22px; font-weight: 800; letter-spacing: -0.02em; font-family: var(--mono); margin-bottom: 4px; display: flex; align-items: baseline; gap: 7px; flex-wrap: wrap; }
+    .turns-pill {
+      font-size: 11px; font-weight: 700; font-family: var(--mono);
+      padding: 2px 7px; border-radius: 999px;
+      background: rgba(6, 182, 212, 0.12); border: 1px solid rgba(6, 182, 212, 0.3); color: #67e8f9;
+    }
+    [data-theme="light"] .turns-pill { color: #0284c7; background: rgba(2, 132, 199, 0.1); border-color: rgba(2, 132, 199, 0.28); }
+    .sess-row { cursor: pointer; transition: background 0.12s ease; }
+    .sess-row:hover { background: rgba(6, 182, 212, 0.06); }
+    .sess-detail-row td {
+      background: var(--surface-2); padding: 9px 12px; font-size: 11.5px;
+      border-bottom: 1px solid var(--border);
+    }
+    .sess-detail-grid {
+      display: flex; flex-wrap: wrap; gap: 8px 16px; color: var(--muted); font-family: var(--mono);
+    }
+    .sess-detail-grid strong { color: var(--text); }
+    .opt-textarea {
+      width: 100%; min-height: 92px; resize: vertical; background: var(--bg);
+      font-family: var(--sans); font-size: 12.5px; line-height: 1.45; margin-bottom: 10px;
+    }
+    .opt-out {
+      background: var(--bg); border: 1px solid var(--border); border-radius: 9px;
+      padding: 10px 12px; font-family: var(--mono); font-size: 11.5px; line-height: 1.45;
+      white-space: pre-wrap; word-break: break-word; max-height: 150px; overflow-y: auto; margin-top: 6px;
+    }
+    .opt-tip {
+      font-size: 11.5px; padding: 6px 9px; border-radius: 8px; margin-bottom: 5px;
+      border: 1px solid var(--border); background: var(--surface-2); color: var(--text);
+    }
+    .opt-tip.danger { border-color: rgba(239, 68, 68, 0.45); background: rgba(239, 68, 68, 0.12); color: #fca5a5; }
+    .opt-tip.warn { border-color: rgba(245, 158, 11, 0.4); background: rgba(245, 158, 11, 0.1); }
+    .opt-tip.good { border-color: rgba(16, 185, 129, 0.35); background: rgba(16, 185, 129, 0.08); }
     .meta-line { font-size: 12px; color: var(--muted); margin-bottom: 3px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
     .meta-line strong { color: var(--text); font-weight: 600; }
 
@@ -547,6 +587,7 @@
     <div class="mini-hud" id="miniHud">
       <div class="mini-stats">
         <strong style="color:#67e8f9;">⚡ claude-turbo</strong>
+        <span class="badge cyan" id="miniMode">🛡 Balanced</span>
         <span class="mini-stat"><span class="lbl">Ctx</span><strong id="miniCtx">—</strong></span>
         <span class="mini-stat"><span class="lbl">5h</span><strong id="mini5h">—</strong></span>
         <span class="mini-stat"><span class="lbl">7d</span><strong id="mini7d">—</strong></span>
@@ -564,7 +605,7 @@
         <div>
           <div class="brand-row">
             <h1>claude-turbo</h1>
-            <span class="ver-pill">v1.3</span>
+            <span class="ver-pill">v1.4</span>
             <span class="grade-pill" id="effGradePill" data-tip-title="Efficiency Score" data-tip="Live score (0-100) combining Prompt Cache Reuse, Haiku Subagent Routing, Active Shields, and Context Hygiene.">A+ · 96/100</span>
           </div>
           <p>Live Token Usage, Remaining Quota, Burn Forecast &amp; Efficiency Cockpit</p>
@@ -579,16 +620,17 @@
           <option value="max20x">Claude Max 20x ($200/mo)</option>
           <option value="api">API Pay-As-You-Go</option>
         </select>
-        <button id="budgetBtn" type="button" data-tip-title="Custom Quota Limits (L)" data-tip="Set custom 5-hour token limits, 7-day limits, monthly USD budget, and context window size. Shortcut: L">Custom Limits</button>
+        <button id="optimizeBtn" type="button" class="accent-soft" data-tip-title="Local Prompt Optimizer &amp; Secret Check (P)" data-tip="Trim filler, recommend the cheapest smart model (Haiku/Sonnet/Opus), and scan for accidental API keys 100% locally before sending to Claude. Shortcut: P">✨ Optimize</button>
+        <button id="budgetBtn" type="button" data-tip-title="Custom Quota Limits (L)" data-tip="Set custom 5-hour token limits, 7-day limits, monthly USD budget, and context window size. Shortcut: L">Limits</button>
         <button id="doctorBtn" type="button" data-tip-title="Run Setup Health Check" data-tip="Verify hooks, MCP server (code-lens), Claude Desktop MCP App + menu prompts, and live statusLine right inside the UI.">Health</button>
-        <button id="guideBtn" type="button" data-tip-title="Quick Guide & Shortcuts (?)" data-tip="Plain-English guide to using Claude Turbo inside Claude Desktop, switching modes, and keyboard shortcuts. Shortcut: ?">Guide</button>
-        <button id="copySummaryBtn" type="button" data-tip-title="Copy Sanitized Summary" data-tip="Copy a clean markdown summary of your usage, cache hit rate, Efficiency Score, and tokens saved (zero personal paths).">Copy Report</button>
-        <button id="compactBtn" type="button" data-tip-title="Compact Mini-HUD (M)" data-tip="Collapse the cockpit into a single-row live token & quota bar — great inside Claude Desktop or side-by-side coding. Shortcut: M">Mini HUD</button>
+        <button id="guideBtn" type="button" data-tip-title="Quick Guide &amp; Shortcuts (?)" data-tip="Plain-English guide to using Claude Turbo inside Claude Desktop, switching modes, and keyboard shortcuts. Shortcut: ?">Guide</button>
+        <button id="copySummaryBtn" type="button" data-tip-title="Copy Sanitized Summary" data-tip="Copy a clean markdown summary of your usage, cache hit rate, Efficiency Score, and tokens saved (zero personal paths).">Copy</button>
+        <button id="compactBtn" type="button" data-tip-title="Compact Mini-HUD (M)" data-tip="Collapse the cockpit into a single-row live token &amp; quota bar — great inside Claude Desktop or side-by-side coding. Shortcut: M">Mini</button>
         <button id="pipBtn" type="button" style="display:none;" data-tip-title="Pin Floating Mini-HUD (PiP)" data-tip="Float Claude Turbo as a Picture-in-Picture overlay inside Claude Desktop while you chat.">Pin PiP</button>
         <button id="fullscreenBtn" type="button" style="display:none;" data-tip-title="Toggle Fullscreen" data-tip="Expand Claude Turbo to fullscreen inside Claude Desktop or return to inline chat view.">Fullscreen</button>
         <button id="themeBtn" type="button" data-tip-title="Toggle Light / Dark Theme (T)" data-tip="Switch between Obsidian Dark and Daylight Light mode (automatically syncs with Claude Desktop's theme inside the app). Shortcut: T">☀</button>
-        <button id="demoBtn" type="button" data-tip-title="Demo Preview Mode (D)" data-tip="Toggle between your real local Claude Code sessions and sanitized sample data. Shortcut: D">Demo Preview</button>
-        <button id="refreshBtn" type="button" data-tip-title="Refresh Now (R)" data-tip="Immediately re-scan Claude transcripts, live HUD state, and saved-token metrics. Shortcut: R">Refresh</button>
+        <button id="demoBtn" type="button" data-tip-title="Demo Preview Mode (D)" data-tip="Toggle between your real local Claude Code sessions and sanitized sample data. Shortcut: D">Demo</button>
+        <button id="refreshBtn" type="button" data-tip-title="Refresh Now (R)" data-tip="Immediately re-scan Claude transcripts, live HUD state, and saved-token metrics. Shortcut: R">↻</button>
       </div>
     </header>
 
@@ -786,10 +828,11 @@
 
         <div class="card">
           <div class="card-top">
-            <span class="card-label">Composition, Models &amp; Top Token Hogs</span>
+            <span class="card-label">Composition, Models, Projects &amp; ROI</span>
             <div class="tabs" id="mixTabs">
               <button class="tab-btn active" data-mix="models" data-tip-title="Model Breakdown" data-tip="30-day token share across Sonnet, Haiku, and Opus.">Models</button>
               <button class="tab-btn" data-mix="projects" data-tip-title="Top Token-Hog Projects" data-tip="See which repositories consume the most tokens and their prompt cache efficiency.">Projects</button>
+              <button class="tab-btn" data-mix="savings" data-tip-title="Savings ROI by Shield" data-tip="Visual breakdown of which claude-turbo shields saved you the most tokens and unlocked extra turns.">Savings</button>
             </div>
           </div>
 
@@ -798,6 +841,7 @@
 
           <div id="modelList"></div>
           <div id="projectList" style="display:none;"></div>
+          <div id="savingsMixList" style="display:none;"></div>
         </div>
       </div>
     </div>
@@ -895,7 +939,7 @@
 
     <div class="footer-bar">
       <span>🔒 100% local &amp; private — zero prompts, code, or usage metrics ever leave your computer.</span>
-      <span>Shortcuts: <strong>R</strong> Refresh · <strong>D</strong> Demo · <strong>M</strong> Mini HUD · <strong>T</strong> Theme · <strong>L</strong> Limits · <strong>?</strong> Guide</span>
+      <span>Shortcuts: <strong>P</strong> Optimize · <strong>R</strong> Refresh · <strong>D</strong> Demo · <strong>M</strong> Mini · <strong>T</strong> Theme · <strong>L</strong> Limits · <strong>?</strong> Guide</span>
     </div>
   </div>
 
@@ -961,15 +1005,41 @@
         </ul>
       </div>
       <div class="guide-block">
-        <h3>3. Safety &amp; Control Guarantees</h3>
+        <h3>3. Speed, Safety &amp; Control Guarantees</h3>
         <ul>
+          <li><strong>1-Turn <code>find_and_read</code> &amp; Prompt Optimizer (<code>P</code>)</strong>: Find and read symbol bodies in 1 turn instead of 3, and optimize/secret-scan draft prompts locally before sending.</li>
           <li><strong>Never clears silently</strong>: Auto <code>/handoff</code> saves a checkpoint and <strong>always asks</strong> before <code>/clear</code>.</li>
           <li><strong>Secret &amp; Safety Guard</strong>: Asks confirmation on <code>.env</code>/key files, hardcoded API keys, and destructive git/shell commands.</li>
-          <li><strong>100% local</strong>: All parsing, caching, and dashboard telemetry stays strictly on your machine.</li>
+          <li><strong>100% local</strong>: Click any session row to inspect exact token splits — zero data ever leaves your computer.</li>
         </ul>
       </div>
       <div class="modal-actions">
         <button type="button" class="primary" id="closeGuideBtn">Got It</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Local Prompt Optimizer & Secret Scanner Modal -->
+  <div class="modal-backdrop" id="optimizeModal">
+    <div class="modal" style="max-width: 580px;">
+      <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:10px;">
+        <h2 style="margin:0;">✨ Local Prompt Optimizer &amp; Secret Check</h2>
+        <span class="badge cyan">100% Local · 0 API Calls</span>
+      </div>
+      <textarea id="optInput" class="opt-textarea" placeholder="Paste a draft prompt before sending to Claude… (Ctrl+Enter to optimize)"></textarea>
+      <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;margin-bottom:12px;">
+        <button type="button" id="optSampleBtn" style="font-size:11.5px;">Try Sample Prompt</button>
+        <button type="button" id="optRunBtn" class="primary">Optimize &amp; Scan</button>
+      </div>
+      <div id="optResultBox" style="display:none;">
+        <div style="display:flex;flex-wrap:wrap;gap:6px;margin-bottom:9px;" id="optBadges"></div>
+        <div id="optTips"></div>
+        <div class="card-label" style="margin-top:8px;">Turbo-Ready Prompt</div>
+        <pre class="opt-out" id="optOutput"></pre>
+      </div>
+      <div class="modal-actions">
+        <button type="button" id="optCopyBtn" style="display:none;">Copy Optimized</button>
+        <button type="button" id="closeOptBtn">Close</button>
       </div>
     </div>
   </div>
@@ -1249,7 +1319,7 @@
       const ctx = snap.activeContext;
       setRing("ctxRing", ctx.remainingPercent, ctx.usedPercent);
       document.getElementById("ctxRemPct").textContent = `${Math.round(ctx.remainingPercent)}%`;
-      document.getElementById("ctxRemTokens").textContent = `${fmtTok(ctx.remainingTokens)} left`;
+      document.getElementById("ctxRemTokens").innerHTML = `${fmtTok(ctx.remainingTokens)} left${ctx.estTurnsLeft != null ? ` <span class="turns-pill" data-tip-title="Estimated Context Runway" data-tip="Approximate messages remaining in this context window based on your recent fresh tokens per turn.">~${ctx.estTurnsLeft} turns</span>` : ""}`;
       document.getElementById("ctxUsedLine").innerHTML = `Used: <strong>${fmtTok(ctx.usedTokens)}</strong> / ${fmtTok(ctx.windowSize)} tokens`;
       document.getElementById("ctxModelLine").innerHTML = `Model: <strong>${esc(ctx.model)}</strong>${ctx.workspace ? " · " + esc(ctx.workspace) : ""}`;
       document.getElementById("ctxSourceLine").innerHTML = `Source: <strong>${ctx.source === "statusLine-live" ? "Live HUD" : ctx.source === "transcript-latest" ? "Latest Transcript" : "Idle"}</strong>`;
@@ -1263,7 +1333,7 @@
       const q5 = snap.quotas.fiveHour;
       setRing("q5Ring", q5.remainingPercent, q5.usedPercent);
       document.getElementById("q5RemPct").textContent = `${Math.round(q5.remainingPercent)}%`;
-      document.getElementById("q5RemTokens").textContent = `${fmtTok(q5.remainingTokensEst)} left`;
+      document.getElementById("q5RemTokens").innerHTML = `${fmtTok(q5.remainingTokensEst)} left${q5.estTurnsLeft != null ? ` <span class="turns-pill" data-tip-title="Estimated 5h Quota Turns" data-tip="Approximate Claude turns remaining in your current 5-hour rolling window at your recent average turn size.">~${q5.estTurnsLeft} turns</span>` : ""}`;
       document.getElementById("q5UsedLine").innerHTML = `Used: <strong>${fmtTok(q5.usedTokens)}</strong> / ${fmtTok(q5.limitTokens)} · ${snap.windows.fiveHour.turns} turns`;
       document.getElementById("q5ResetLine").innerHTML = `Window: <strong id="q5CountdownVal">${fmtCountdown(q5.resetsAtMs)}</strong>`;
 
@@ -1297,13 +1367,16 @@
       renderDailyChart(snap.dailySeries || []);
       renderModels(snap.modelBreakdown || []);
       renderTopProjects(snap.topProjects || []);
+      renderSavingsMix(snap.savings);
       renderSessions(snap.recentSessions || []);
       renderControls(snap.config || {});
       renderSavingsFeed(snap.savings);
 
       // Keep Compact Mini-HUD synced
-      document.getElementById("miniCtx").textContent = `${Math.round(ctx.remainingPercent)}% (${fmtTok(ctx.remainingTokens)} left)`;
-      document.getElementById("mini5h").textContent = `${Math.round(q5.remainingPercent)}% left`;
+      const modeBadges = { balanced: "🛡 Balanced", "max-savings": "⚡ Max Savings", gentle: "🪶 Gentle" };
+      document.getElementById("miniMode").textContent = modeBadges[activeMode] || activeMode;
+      document.getElementById("miniCtx").textContent = `${Math.round(ctx.remainingPercent)}% (${ctx.estTurnsLeft != null ? `~${ctx.estTurnsLeft}t` : fmtTok(ctx.remainingTokens)})`;
+      document.getElementById("mini5h").textContent = `${Math.round(q5.remainingPercent)}% (${q5.estTurnsLeft != null ? `~${q5.estTurnsLeft}t` : "left"})`;
       document.getElementById("mini7d").textContent = `${Math.round(q7.remainingPercent)}% left`;
       document.getElementById("miniSaved").textContent = fmtTok(snap.savings?.totalSavedTokens || 0);
     }
@@ -1319,7 +1392,9 @@
 
       const sav = snap.savings || { totalSavedTokens: 0, estimatedUsdSaved: 0 };
       document.getElementById("kpiSaved").textContent = fmtTok(sav.totalSavedTokens);
-      document.getElementById("kpiSavedSub").textContent = `Est. ${fmtUsd(sav.estimatedUsdSaved)} saved across all sessions`;
+      document.getElementById("kpiSavedSub").textContent =
+        `Est. ${fmtUsd(sav.estimatedUsdSaved)} saved` +
+        (sav.extraTurnsUnlocked ? ` · ~${sav.extraTurnsUnlocked} extra turns` : " across all sessions");
 
       const total = Math.max(1, w.totalTokens);
       const segments = [
@@ -1445,6 +1520,51 @@
         .join("");
     }
 
+    const SHIELD_LABELS = {
+      read_outline_intercept: "Read Outline",
+      read_duplicate_prevented: "Dup Read Guard",
+      read_blocked_noisy: "Blocked Junk",
+      grep_capped: "Grep Cap",
+      bash_test: "Test Compress",
+      bash_git_diff: "Diff Filter",
+      bash_git_log: "Git Log Trim",
+      bash_build: "Build Trim",
+      bash_install: "Install Trim",
+      bash_cat_blocked: "Cat Guard",
+      mcp_outline: "MCP Outline",
+      mcp_read_symbol: "MCP Symbol",
+      mcp_read_batch: "MCP Batch",
+      mcp_find_and_read: "1-Turn Find",
+    };
+
+    function renderSavingsMix(savings) {
+      const box = document.getElementById("savingsMixList");
+      const entries = Object.entries(savings?.byKind || {})
+        .filter(([, v]) => (v.savedTokens || 0) > 0)
+        .sort((a, b) => b[1].savedTokens - a[1].savedTokens)
+        .slice(0, 5);
+      if (!entries.length) {
+        box.innerHTML = `<div class="empty-msg">No shield savings recorded yet — start coding with Claude to see savings ROI by shield.</div>`;
+        return;
+      }
+      const maxTok = Math.max(1, entries[0][1].savedTokens);
+      box.innerHTML = entries
+        .map(([k, v]) => {
+          const pct = Math.round((v.savedTokens / maxTok) * 100);
+          return `
+            <div class="meter-block" style="margin-bottom:9px;">
+              <div class="meter-head">
+                <span><strong>${esc(SHIELD_LABELS[k] || k)}</strong> · ${v.count}x</span>
+                <span class="val" style="color:#34d399;">+${fmtTok(v.savedTokens)}</span>
+              </div>
+              <div class="meter-track"><div class="meter-fill" style="width:${pct}%;background:#10b981;"></div></div>
+            </div>`;
+        })
+        .join("");
+    }
+
+    let expandedSessionId = null;
+
     function renderSessions(sessions) {
       const q = state.sessionQuery.trim().toLowerCase();
       const filtered = q
@@ -1459,15 +1579,32 @@
       tbody.innerHTML = filtered
         .map((s) => {
           const cls = s.modelFamily === "Haiku" ? "green" : s.modelFamily === "Opus" ? "red" : "cyan";
-          return `
-            <tr>
-              <td class="text-col">${esc(s.project)}</td>
+          const isOpen = expandedSessionId === s.sessionId;
+          const durMins = s.startedAt && s.lastActivityAt ? Math.max(1, Math.round((s.lastActivityAt - s.startedAt) / 60_000)) : null;
+          const avgT = s.avgTokensPerTurn || (s.turns ? Math.round(s.totalTokens / s.turns) : 0);
+          let html = `
+            <tr class="sess-row" data-sid="${esc(s.sessionId)}" data-tip-title="Click to Inspect Session" data-tip="Toggle detailed Input, Cache Read/Write, Output, and Avg Tokens/Turn breakdown for this session.">
+              <td class="text-col"><span style="color:var(--dim);margin-right:4px;">${isOpen ? "▾" : "▸"}</span>${esc(s.project)}</td>
               <td><span class="badge ${cls}">${esc(s.modelFamily)}</span></td>
               <td>${s.turns}</td>
               <td>${fmtTok(s.totalTokens)}</td>
               <td>${s.cacheHitRate}%</td>
               <td>${fmtUsd(s.costUsd)}</td>
             </tr>`;
+          if (isOpen) {
+            html += `
+              <tr class="sess-detail-row"><td colspan="6">
+                <div class="sess-detail-grid">
+                  <span>Input: <strong>${fmtTok(s.inputTokens)}</strong></span>
+                  <span>Cache Rd: <strong style="color:#67e8f9;">${fmtTok(s.cacheRead)}</strong></span>
+                  <span>Cache Wr: <strong style="color:#c4b5fd;">${fmtTok(s.cacheWrite)}</strong></span>
+                  <span>Output: <strong style="color:#fbbf24;">${fmtTok(s.outputTokens)}</strong></span>
+                  <span>Avg/Turn: <strong>${fmtTok(avgT)}</strong></span>
+                  ${durMins ? `<span>Duration: <strong>${durMins}m</strong></span>` : ""}
+                </div>
+              </td></tr>`;
+          }
+          return html;
         })
         .join("");
     }
@@ -1499,25 +1636,12 @@
     function renderSavingsFeed(savings) {
       const kindBox = document.getElementById("savingsByKind");
       const byKind = savings?.byKind || {};
-      const friendly = {
-        read_outline_intercept: "Read Outline",
-        read_duplicate_prevented: "Dup Read",
-        read_blocked_noisy: "Blocked Junk",
-        grep_capped: "Grep Cap",
-        bash_test: "Test Compress",
-        bash_git_diff: "Diff Filter",
-        bash_install: "Install Trim",
-        bash_cat_blocked: "Cat Guard",
-        mcp_outline: "MCP Outline",
-        mcp_read_symbol: "MCP Symbol",
-        mcp_read_batch: "MCP Batch",
-      };
       const entries = Object.entries(byKind)
         .filter(([, v]) => (v.savedTokens || 0) > 0)
         .sort((a, b) => b[1].savedTokens - a[1].savedTokens)
         .slice(0, 6);
       kindBox.innerHTML = entries
-        .map(([k, v]) => `<span class="sav-chip">${esc(friendly[k] || k)}: <strong>+${fmtTok(v.savedTokens)}</strong></span>`)
+        .map(([k, v]) => `<span class="sav-chip">${esc(SHIELD_LABELS[k] || k)}: <strong>+${fmtTok(v.savedTokens)}</strong></span>`)
         .join("");
 
       const feed = document.getElementById("savingsFeed");
@@ -1625,6 +1749,16 @@
       state.activeMix = btn.dataset.mix;
       document.getElementById("modelList").style.display = state.activeMix === "models" ? "block" : "none";
       document.getElementById("projectList").style.display = state.activeMix === "projects" ? "block" : "none";
+      document.getElementById("savingsMixList").style.display = state.activeMix === "savings" ? "block" : "none";
+    });
+
+    document.getElementById("sessionsBody").addEventListener("click", (e) => {
+      const row = e.target.closest(".sess-row");
+      if (!row || !state.snapshot) return;
+      const sid = row.dataset.sid;
+      expandedSessionId = expandedSessionId === sid ? null : sid;
+      renderSessions(state.snapshot.recentSessions || []);
+      requestAnimationFrame(reportSizeToHost);
     });
 
     document.getElementById("windowTabs").addEventListener("click", (e) => {
@@ -1667,11 +1801,12 @@
       const s = state.snapshot;
       if (!s) return;
       const md = [
-        `### ⚡ claude-turbo v1.1 Usage Snapshot`,
-        `- **Active Context**: ${Math.round(s.activeContext.remainingPercent)}% free (${fmtTok(s.activeContext.remainingTokens)} left)`,
+        `### ⚡ claude-turbo v1.4 Usage Snapshot`,
+        `- **Mode & Score**: ${s.mode || "balanced"} · **${s.efficiencyScore?.grade || "A"} (${s.efficiencyScore?.score ?? 90}/100)**`,
+        `- **Active Context**: ${Math.round(s.activeContext.remainingPercent)}% free (${fmtTok(s.activeContext.remainingTokens)} left${s.activeContext.estTurnsLeft != null ? `, ~${s.activeContext.estTurnsLeft} turns` : ""})`,
         `- **5-Hour Quota**: ${Math.round(s.quotas.fiveHour.remainingPercent)}% left (${s.burnRate?.message || ""})`,
         `- **Today**: ${fmtTok(s.windows.today.totalTokens)} tokens · **${s.windows.today.cacheHitRate}%** cache hit · ${fmtUsd(s.windows.today.costUsd)}`,
-        `- **Saved by claude-turbo**: **${fmtTok(s.savings.totalSavedTokens)} tokens** (~${fmtUsd(s.savings.estimatedUsdSaved)} saved)`,
+        `- **Saved by claude-turbo**: **${fmtTok(s.savings.totalSavedTokens)} tokens** (~${fmtUsd(s.savings.estimatedUsdSaved)} saved${s.savings.extraTurnsUnlocked ? `, ~${s.savings.extraTurnsUnlocked} extra turns` : ""})`,
       ].join("\n");
       const ok = await copyText(md);
       showToast(ok ? "Sanitized markdown report copied!" : "Copy blocked in sandbox");
@@ -1822,18 +1957,77 @@
     document.getElementById("guideBtn").addEventListener("click", () => guideModal.classList.add("open"));
     document.getElementById("closeGuideBtn").addEventListener("click", () => guideModal.classList.remove("open"));
 
+    // Local Prompt Optimizer & Secret Check Modal
+    const optModal = document.getElementById("optimizeModal");
+    const optInput = document.getElementById("optInput");
+    let lastOptimizedPrompt = "";
+
+    async function runPromptOptimizer() {
+      const prompt = optInput.value.trim();
+      if (!prompt) { showToast("Paste a draft prompt first"); return; }
+      try {
+        let res;
+        if (IS_MCP_APP) res = await mcpCallTool("turbo_optimize_prompt", { prompt });
+        else {
+          const r = await fetch("/api/optimize-prompt", {
+            method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ prompt }),
+          });
+          res = await r.json();
+        }
+        lastOptimizedPrompt = res.optimizedPrompt || "";
+        document.getElementById("optResultBox").style.display = "block";
+        document.getElementById("optCopyBtn").style.display = lastOptimizedPrompt ? "inline-block" : "none";
+        const modelCls = res.recommendedModel === "Haiku" ? "green" : res.recommendedModel === "Opus" ? "red" : "cyan";
+        document.getElementById("optBadges").innerHTML = [
+          `<span class="badge">${res.rawTokens} → ${res.optimizedTokens} est. tokens</span>`,
+          `<span class="badge ${modelCls}" data-tip-title="Recommended Model" data-tip="${esc(res.modelReason)}">Best Model: ${esc(res.recommendedModel)}</span>`,
+          res.recommendedWorkflow ? `<span class="badge violet">Workflow: ${esc(res.recommendedWorkflow)}</span>` : "",
+          res.secretAlerts?.length ? `<span class="badge red">⚠ ${res.secretAlerts.length} Secret(s) Detected</span>` : `<span class="badge green">✓ No Secrets Found</span>`,
+        ].join("");
+        document.getElementById("optTips").innerHTML = (res.tips || [])
+          .map((t) => {
+            const obj = typeof t === "string" ? { level: "info", text: t } : t;
+            return `<div class="opt-tip ${esc(obj.level)}">${esc(obj.text)}</div>`;
+          })
+          .join("");
+        document.getElementById("optOutput").textContent = lastOptimizedPrompt;
+      } catch (err) {
+        showToast("Optimizer error: " + err.message);
+      }
+    }
+
+    document.getElementById("optimizeBtn").addEventListener("click", () => {
+      optModal.classList.add("open");
+      setTimeout(() => optInput.focus(), 50);
+    });
+    document.getElementById("closeOptBtn").addEventListener("click", () => optModal.classList.remove("open"));
+    document.getElementById("optRunBtn").addEventListener("click", runPromptOptimizer);
+    document.getElementById("optSampleBtn").addEventListener("click", () => {
+      optInput.value = "Hey Claude, could you please read all files in the repo and fix the broken checkout timeout error in CheckoutController.ts? Thanks in advance!";
+      runPromptOptimizer();
+    });
+    document.getElementById("optCopyBtn").addEventListener("click", async () => {
+      const ok = await copyText(lastOptimizedPrompt);
+      showToast(ok ? "Optimized prompt copied!" : "Copy blocked in sandbox");
+    });
+    optInput.addEventListener("keydown", (e) => {
+      if ((e.ctrlKey || e.metaKey) && e.key === "Enter") runPromptOptimizer();
+    });
+
     // Keyboard shortcuts (ignored when typing in inputs)
     document.addEventListener("keydown", (e) => {
       if (e.key === "Escape") {
         modal.classList.remove("open");
         doctorModal.classList.remove("open");
         guideModal.classList.remove("open");
+        optModal.classList.remove("open");
         return;
       }
       if (["INPUT", "SELECT", "TEXTAREA"].includes(document.activeElement?.tagName)) return;
       if (e.key === "?") { guideModal.classList.toggle("open"); return; }
       const k = e.key.toLowerCase();
-      if (k === "r") { fetchData(); showToast("Refreshed"); }
+      if (k === "p") { optModal.classList.add("open"); setTimeout(() => optInput.focus(), 50); }
+      else if (k === "r") { fetchData(); showToast("Refreshed"); }
       else if (k === "d") { state.demoMode = !state.demoMode; fetchData(); }
       else if (k === "m") setCompactMode(!state.compactMode);
       else if (k === "t") {
@@ -1938,7 +2132,7 @@
         try {
           const initRes = await mcpSendRequest("ui/initialize", {
             protocolVersion: "2026-01-26",
-            appInfo: { name: "claude-turbo", version: "1.3.0" },
+            appInfo: { name: "claude-turbo", version: "1.4.0" },
             appCapabilities: {
               availableDisplayModes: ["inline", "fullscreen", "pip"],
             },

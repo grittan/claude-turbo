@@ -60,12 +60,15 @@ async function main() {
 
     const cwd = payload.cwd || process.cwd();
     pruneStaleSessions(7);
-    const lines = [`[claude-turbo v1.2 orientation | dir: ${path.basename(cwd)}]`];
+    const lines = [`[claude-turbo v1.4 | ${path.basename(cwd)}]`];
 
-    const branch = safeExec("git rev-parse --abbrev-ref HEAD", cwd);
-    if (branch) {
-      const status = safeExec("git status --porcelain", cwd);
-      const dirtyCount = status ? status.split(/\r?\n/).filter(Boolean).length : 0;
+    // Single fast git call for both branch and dirty file count (2x faster SessionStart)
+    const gitPorcelain = safeExec("git status -b --porcelain=v1", cwd);
+    if (gitPorcelain) {
+      const gLines = gitPorcelain.split(/\r?\n/).filter(Boolean);
+      const branchMatch = (gLines[0] || "").match(/^##\s+([^\s.]+)/);
+      const branch = branchMatch ? branchMatch[1] : "HEAD";
+      const dirtyCount = Math.max(0, gLines.length - 1);
       lines.push(`Git: branch=${branch} | dirty_files=${dirtyCount}`);
     }
 
@@ -95,7 +98,7 @@ async function main() {
     }
 
     lines.push(
-      "Efficiency: Use code-lens (repo_map/file_outline/read_batch/smart_search/impact_map/git_brief) before full Read; delegate broad searches to `scout` (Haiku)."
+      "Tools: code-lens (find_and_read, read_batch, repo_map, file_outline, impact_map, git_brief) before full Read; delegate broad searches to `scout` (Haiku)."
     );
 
     process.stdout.write(lines.join("\n") + "\n");

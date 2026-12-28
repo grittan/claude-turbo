@@ -5,9 +5,10 @@ import os from "node:os";
 import path from "node:path";
 import { after, before, describe, test } from "node:test";
 import { classifyCommand, compressOutput } from "../lib/cmd-compress.mjs";
-import { buildGitBrief, buildImpactMap, buildRepoMap, extractOutline, formatOutline, readBatchSymbols, readSymbolSlice, smartSearch } from "../lib/code-analyzer.mjs";
+import { buildGitBrief, buildImpactMap, buildRepoMap, extractOutline, findAndReadSymbols, formatOutline, readBatchSymbols, readSymbolSlice, smartSearch } from "../lib/code-analyzer.mjs";
 import { PLUGIN_ROOT, readTotals } from "../lib/config.mjs";
 import { formatProjectMemoryLine, readProjectMemory, recordVerifiedCommand } from "../lib/project-memory.mjs";
+import { optimizePrompt } from "../lib/prompt-optimizer.mjs";
 import { buildDashboardSnapshot, clearTranscriptCache, scanClaudeTranscripts } from "../lib/usage-scanner.mjs";
 import { startDashboardServer } from "../ui/server.mjs";
 
@@ -148,6 +149,12 @@ describe("code-analyzer", () => {
     const srcPos = search.indexOf("src/auth.js");
     const testPos = search.indexOf("tests/auth.test.js");
     assert.ok(srcPos > 0 && testPos > srcPos, "source file should rank before test file");
+
+    // 1-turn compound find_and_read returns exact symbol body directly
+    const found = findAndReadSymbols(repo, { query: "verifyJwt" });
+    assert.equal(found.matchCount, 2);
+    assert.match(found.text, /1-turn compound lookup/);
+    assert.match(found.text, /return Boolean\(t\)/);
   });
 });
 
@@ -213,6 +220,28 @@ describe("cmd-compress", () => {
     assert.match(c.text, /\+const x = 42;/);
     assert.match(c.text, /lockfile\/generated diff omitted/);
     assert.doesNotMatch(c.text, /pkg50/);
+
+    // Dedicated git-log & build compressors
+    assert.equal(classifyCommand("git show HEAD").kind, "git-diff");
+    assert.equal(classifyCommand("npx playwright test").kind, "test");
+    assert.equal(classifyCommand("npx vite build").kind, "build");
+    const rawLog = Array.from({ length: 15 }, (_, i) =>
+      `commit 1234567890abcdef${i}\nAuthor: Dev <dev@example.com>\nDate: Mon Dec 27 10:00:00 2026\n\n    Fix issue #${i}\n`
+    ).join("\n");
+    const cLog = compressOutput(rawLog, { kind: "git-log", exitCode: 0 });
+    assert.match(cLog.text, /git log compacted/);
+    assert.match(cLog.text, /Fix issue #0/);
+    assert.doesNotMatch(cLog.text, /Author: Dev/);
+
+    const rawBuild = [
+      ...Array.from({ length: 30 }, (_, i) => `   Compiling crate-${i} v1.0.0`),
+      "warning: unused variable x",
+      "    Finished release [optimized] target(s) in 4.2s",
+    ].join("\n");
+    const cBuild = compressOutput(rawBuild, { kind: "build", exitCode: 0 });
+    assert.match(cBuild.text, /30 progress line\(s\) omitted/);
+    assert.match(cBuild.text, /warning: unused variable x/);
+    assert.match(cBuild.text, /Finished release/);
   });
 });
 
@@ -252,12 +281,14 @@ describe("MCP server code-lens & MCP App UI", () => {
     assert.ok(lines[0].result.capabilities.prompts, "must declare prompts capability for Claude Desktop + menu");
 
     const tools = lines[1].result.tools;
-    assert.equal(tools.length, 14);
+    assert.equal(tools.length, 16);
+    assert.ok(tools.some((t) => t.name === "find_and_read"));
     assert.ok(tools.some((t) => t.name === "impact_map"));
     assert.ok(tools.some((t) => t.name === "read_batch"));
     assert.ok(tools.some((t) => t.name === "git_brief"));
     assert.ok(tools.some((t) => t.name === "turbo_run_doctor"));
     assert.ok(tools.some((t) => t.name === "turbo_set_mode"));
+    assert.ok(tools.some((t) => t.name === "turbo_optimize_prompt"));
     const showTool = tools.find((t) => t.name === "show_dashboard");
     assert.equal(showTool._meta.ui.resourceUri, "ui://claude-turbo/dashboard");
 
@@ -273,7 +304,7 @@ describe("MCP server code-lens & MCP App UI", () => {
     assert.equal(lines[6].result.structuredContent.isDemo, true);
     assert.equal(lines[7].result.structuredContent.budget.plan, "max20x");
     assert.equal(lines[8].result.structuredContent.config.bashCompression.enabled, false);
-    assert.equal(lines[9].result.prompts.length, 5);
+    assert.equal(lines[9].result.prompts.length, 6);
     assert.match(lines[10].result.messages[0].content.text, /show_dashboard/);
   });
 });
@@ -307,7 +338,7 @@ describe("lifecycle hooks & statusLine", () => {
     });
     const outBig = JSON.parse(rBig.stdout);
     assert.equal(outBig.hookSpecificOutput.permissionDecision, "allow");
-    assert.equal(outBig.hookSpecificOutput.updatedInput.limit, 120);
+    assert.equal(outBig.hookSpecificOutput.updatedInput.limit, 80);
     assert.match(outBig.hookSpecificOutput.additionalContext, /lastFn/);
 
     // 3. Targeted read with offset/limit passes untouched
@@ -605,15 +636,32 @@ describe("usage-scanner & Web Dashboard UI server", () => {
       const snapRes = await fetch(`${url}/api/snapshot`);
       const snap = await snapRes.json();
       assert.equal(snap.hasRealData, true);
-      assert.equal(snap.version, "1.3.0");
+      assert.equal(snap.version, "1.4.0");
       assert.equal(snap.mode, "balanced");
       assert.ok(snap.plainSummary && typeof snap.plainSummary.text === "string");
+      assert.ok(typeof snap.activeContext.estTurnsLeft === "number");
+      assert.ok(typeof snap.quotas.fiveHour.estTurnsLeft === "number");
+      assert.ok(typeof snap.savings.extraTurnsUnlocked === "number");
       assert.equal(snap.windows.today.turns, 2);
       assert.equal(snap.windows.today.outputTokens, 570);
       assert.ok(snap.burnRate && typeof snap.burnRate.tokensPerHour === "number");
       assert.ok(snap.efficiencyScore && snap.efficiencyScore.score >= 0 && snap.efficiencyScore.score <= 100);
       assert.ok(Array.isArray(snap.topProjects) && snap.topProjects.length === 1);
       assert.ok(snap.quotas.fiveHour.remainingPercent <= 100);
+
+      // Verify local Prompt Optimizer endpoint & secret pre-scan
+      const fakeKey = "AKIA" + "IOSFODNN7EXAMPLE";
+      const optRes = await fetch(`${url}/api/optimize-prompt`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ prompt: `Hey Claude, please read all files and fix the bug with key ${fakeKey}` }),
+      });
+      const opt = await optRes.json();
+      assert.equal(opt.recommendedWorkflow, "/smart-debug");
+      assert.ok(opt.secretAlerts.includes("AWS Access Key"));
+      assert.match(opt.optimizedPrompt, /code-lens/);
+      const haikuOpt = optimizePrompt("Find where verifyJwt is defined");
+      assert.equal(haikuOpt.recommendedModel, "Haiku");
 
       // Verify 1-click Operating Mode switching via POST /api/mode
       const modeRes = await fetch(`${url}/api/mode`, {
@@ -629,7 +677,7 @@ describe("usage-scanner & Web Dashboard UI server", () => {
       // Verify /api/doctor endpoint
       const docRes = await fetch(`${url}/api/doctor`);
       const doc = await docRes.json();
-      assert.equal(doc.version, "1.3.0");
+      assert.equal(doc.version, "1.4.0");
       assert.ok(Array.isArray(doc.checks) && doc.checks.length >= 6);
 
       // Verify SSE /api/stream emits an initial snapshot event

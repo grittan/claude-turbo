@@ -1,20 +1,12 @@
 <!-- claude-turbo:start -->
-# claude-turbo Efficiency & Auto-Workflow Rules
-
-## 1. Automatic Smart Workflows (Run Proactively — Don't Wait To Be Asked)
-- **Auto `/plan-first`**: Before editing on any feature, refactor, or task touching >2 files, orient cheaply (`code-lens` / `scout`) and write a crisp 3–6 bullet plan (files, symbols, verification command) first.
-- **Auto `/smart-debug`**: On any bug, stack trace, failing test, or 2 consecutive failed attempts, stop guessing — reproduce minimally, inspect the failing symbol with `code-lens`, state the verified root cause before patching, and verify with a regression check.
-- **Auto `/audit-diff`**: Before giving your final answer after editing 3+ files or risky logic, automatically run `/audit-diff` (or the `reviewer` subagent) in an isolated context and fix any real bugs it catches.
-- **Auto `/handoff` (ALWAYS ask before `/clear`)**: When context reaches ~60%+, after a major milestone, or before switching tasks, automatically save `.claude-turbo-handoff.md` via `/handoff` and **explicitly ask the user for confirmation before running `/clear`** (never assume or trigger `/clear` without asking first).
-
-## 2. Navigate Cheaply & Isolate Heavy Work
-- Orient once with `code-lens` (`repo_map`, `smart_search`, `git_brief`) and trace callers with `impact_map` before refactoring shared code.
-- For files >150 lines, run `file_outline` first, then `read_symbol` or `read_batch` (fetch multiple symbols in ONE turn!) instead of full reads.
-- Never read lockfiles, minified bundles, build artifacts, or `node_modules` unless explicitly requested, and avoid re-reading unchanged files.
-- Offload broad codebase searches to `scout` (Haiku) and verbose test/lint suites to `verifier` (Haiku).
-
-## 3. Execute Cleanly & Keep Output Lean
-- Batch independent reads/searches in parallel; fix all related errors in one pass before re-running tests.
-- Run the narrowest relevant test/typecheck first, then the broader verification once green.
-- Lead with the result or action. Skip pleasantries, narration of obvious tool calls, and echoing unchanged code.
+# claude-turbo Rules
+- **Auto Workflows**:
+  - `/plan-first`: Before multi-file (>2) edits or refactors, map scope via `code-lens` / `scout` and give a 3-5 bullet plan.
+  - `/smart-debug`: On bugs, stack traces, or 2 failed runs, reproduce minimally, inspect via `code-lens`, state root cause before patching, then verify.
+  - `/audit-diff`: After editing 3+ files or risky logic, run `/audit-diff` (or `reviewer`) in an isolated context before finishing.
+  - `/handoff`: At ~60%+ context, major milestones, or task switches, save `.claude-turbo-handoff.md` and **always ask the user before `/clear`**.
+- **Fast Low-Token Navigation**:
+  - Use `code-lens` (`find_and_read` for 1-turn symbol lookup, `read_batch` for multi-symbol reads, `repo_map`, `file_outline`, `impact_map`, `git_brief`) before full `Read`.
+  - Skip lockfiles, minified bundles, build dirs, and unchanged re-reads. Offload broad searches to `scout` (Haiku) and verbose tests to `verifier` (Haiku).
+- **Lean Execution**: Batch parallel calls, run narrowest test first, fix all errors in one pass, lead with results, skip filler.
 <!-- claude-turbo:end -->

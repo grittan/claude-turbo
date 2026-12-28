@@ -118,7 +118,50 @@ function handleRead(toolInput, cwd, sessionId, cfg) {
 
   const thresholdBytes = guard.outlineThresholdBytes ?? 28000;
   const thresholdLines = guard.outlineThresholdLines ?? 400;
-  const previewLimit = guard.previewLineLimit ?? 120;
+  const previewLimit = guard.previewLineLimit ?? 80;
+
+  // Fast-path duplicate unchanged-file read check BEFORE reading disk (uses cached outline when available)
+  const dupMinLines = dupGuard.minLines ?? 80;
+  const dupPreviewLimit = dupGuard.previewLineLimit ?? 40;
+  const histFile = getReadHistoryFile(sessionId);
+  const hist = loadReadHistory(histFile);
+  const prevRead = hist[resolved];
+
+  if (
+    dupGuard.enabled !== false &&
+    prevRead &&
+    prevRead.mtimeMs === stat.mtimeMs &&
+    prevRead.size === stat.size &&
+    (prevRead.lines || 0) >= dupMinLines &&
+    typeof prevRead.outline === "string"
+  ) {
+    prevRead.count = (prevRead.count || 1) + 1;
+    saveReadHistory(histFile, hist);
+    const rawTokens = estimateTokens(stat.size);
+    const estPreviewTokens = Math.min(rawTokens, dupPreviewLimit * 14);
+    const newTokens = estPreviewTokens + estimateTokens(prevRead.outline);
+    const savedTokens = Math.max(0, rawTokens - newTokens);
+
+    recordMetric({
+      kind: "read_duplicate_prevented",
+      file: path.basename(filePath),
+      totalLines: prevRead.lines,
+      rawTokens,
+      compressedTokens: newTokens,
+      savedTokens,
+    });
+
+    respond({
+      hookEventName: "PreToolUse",
+      permissionDecision: "allow",
+      permissionDecisionReason: `[claude-turbo] Prevented duplicate full Read of unchanged ${path.basename(filePath)} (saved ~${savedTokens} tokens).`,
+      updatedInput: { ...toolInput, offset: 1, limit: dupPreviewLimit },
+      additionalContext:
+        `[claude-turbo] ${path.basename(filePath)} (${prevRead.lines} lines) was already read unchanged in this session (read #${prevRead.count}, saved ~${savedTokens} tokens). ` +
+        `Capped to L1-${dupPreviewLimit} + cached outline below; pass explicit offset/limit or use code-lens read_symbol:\n\n${prevRead.outline}`,
+    });
+    return;
+  }
 
   let content;
   try {
@@ -135,7 +178,7 @@ function handleRead(toolInput, cwd, sessionId, cfg) {
         updatedInput: { ...toolInput, offset: 1, limit: previewLimit },
         additionalContext:
           `[claude-turbo] ${path.basename(filePath)} is ${Math.round(stat.size / 1024)}KB. ` +
-          `Read was capped to lines 1-${previewLimit}. Use code-lens smart_search or Read(offset, limit) for targeted inspection.`,
+          `Read was capped to lines 1-${previewLimit}. Use code-lens find_and_read or Read(offset, limit) for targeted inspection.`,
       });
       return;
     }
@@ -148,13 +191,6 @@ function handleRead(toolInput, cwd, sessionId, cfg) {
 
   const lines = content.split(/\r?\n/);
 
-  // Duplicate unchanged-file read protection (within the same session)
-  const dupMinLines = dupGuard.minLines ?? 80;
-  const dupPreviewLimit = dupGuard.previewLineLimit ?? 40;
-  const histFile = getReadHistoryFile(sessionId);
-  const hist = loadReadHistory(histFile);
-  const prevRead = hist[resolved];
-
   if (
     dupGuard.enabled !== false &&
     lines.length >= dupMinLines &&
@@ -162,11 +198,12 @@ function handleRead(toolInput, cwd, sessionId, cfg) {
     prevRead.mtimeMs === stat.mtimeMs &&
     prevRead.size === stat.size
   ) {
-    prevRead.count = (prevRead.count || 1) + 1;
-    saveReadHistory(histFile, hist);
-
     const outline = extractOutline(content, filePath, { includeImports: false });
     const outlineText = formatOutline(outline, 3000, content);
+    prevRead.count = (prevRead.count || 1) + 1;
+    prevRead.outline = outlineText;
+    saveReadHistory(histFile, hist);
+
     const rawTokens = estimateTokens(content);
     const previewChars = lines.slice(0, dupPreviewLimit).join("\n").length;
     const newTokens = estimateTokens(previewChars) + estimateTokens(outlineText);
@@ -193,8 +230,10 @@ function handleRead(toolInput, cwd, sessionId, cfg) {
     return;
   }
 
-  // Record this read for future duplicate detection
-  hist[resolved] = { mtimeMs: stat.mtimeMs, size: stat.size, lines: lines.length, count: 1 };
+  // Record this read (and compact outline for files >= dupMinLines so future duplicate reads skip disk parsing)
+  const cachedDupOutline =
+    lines.length >= dupMinLines ? formatOutline(extractOutline(content, filePath, { includeImports: false }), 2500, content) : undefined;
+  hist[resolved] = { mtimeMs: stat.mtimeMs, size: stat.size, lines: lines.length, count: 1, outline: cachedDupOutline };
   saveReadHistory(histFile, hist);
 
   if (guard.enabled === false || (lines.length < thresholdLines && stat.size < thresholdBytes)) {

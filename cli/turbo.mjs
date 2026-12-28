@@ -11,6 +11,7 @@ import { PLUGIN_ROOT, estimateTokens, getStateDir, pruneStaleSessions, resetAllM
 import { applyModeAction } from "../lib/dashboard-actions.mjs";
 import { runDoctorChecks } from "../lib/doctor.mjs";
 import { OPERATING_MODES } from "../lib/modes.mjs";
+import { optimizePrompt } from "../lib/prompt-optimizer.mjs";
 import { buildDashboardSnapshot, getClaudeConfigDir } from "../lib/usage-scanner.mjs";
 import { startDashboardServer } from "../ui/server.mjs";
 
@@ -394,9 +395,9 @@ function cmdStats(flags) {
   const mb = snap.quotas.monthlyBudget;
   const eff = snap.efficiencyScore;
 
-  console.log(`⚡ claude-turbo v1.2 — Usage & Remaining Quota Summary${eff ? ` | Efficiency: ${eff.grade} (${eff.score}/100)` : ""}\n`);
-  console.log(`Active Context : ${bar(ctx.usedPercent)} ${ctx.usedPercent}% used | ${fmtTok(ctx.remainingTokens)} left (${ctx.model})`);
-  console.log(`5-Hour Quota   : ${bar(q5.usedPercent)} ${q5.usedPercent}% used | ${q5.remainingPercent}% left (~${fmtTok(q5.remainingTokensEst)})`);
+  console.log(`⚡ claude-turbo v1.4 — Usage & Remaining Quota Summary${eff ? ` | Efficiency: ${eff.grade} (${eff.score}/100)` : ""}\n`);
+  console.log(`Active Context : ${bar(ctx.usedPercent)} ${ctx.usedPercent}% used | ${fmtTok(ctx.remainingTokens)} left${ctx.estTurnsLeft != null ? ` (~${ctx.estTurnsLeft} turns)` : ""} (${ctx.model})`);
+  console.log(`5-Hour Quota   : ${bar(q5.usedPercent)} ${q5.usedPercent}% used | ${q5.remainingPercent}% left (~${fmtTok(q5.remainingTokensEst)}${q5.estTurnsLeft != null ? `, ~${q5.estTurnsLeft} turns` : ""})`);
   if (snap.burnRate?.message) {
     console.log(`Burn Forecast  : ${snap.burnRate.message} (~${fmtTok(snap.burnRate.tokensPerHour)}/hr)`);
   }
@@ -502,6 +503,27 @@ function cmdInitProject(flags) {
   if (fs.existsSync(outPath)) backupFile(outPath, false);
   fs.writeFileSync(outPath, md, "utf8");
   console.log(`✓ Generated lean project guide at ${outPath}`);
+}
+
+function cmdOptimize(flags) {
+  const prompt = flags._.join(" ").trim();
+  if (!prompt) {
+    console.log('Usage: node cli/turbo.mjs optimize "<your draft prompt>" [--json]');
+    return;
+  }
+  const res = optimizePrompt(prompt);
+  if (flags.json) {
+    console.log(JSON.stringify(res, null, 2));
+    return;
+  }
+  console.log(`⚡ claude-turbo Local Prompt Optimizer (0 API calls)\n`);
+  console.log(`  Tokens   : ${res.rawTokens} -> ${res.optimizedTokens} est. tokens`);
+  console.log(`  Model    : ${res.recommendedModel} (${res.modelReason})`);
+  if (res.recommendedWorkflow) console.log(`  Workflow : ${res.recommendedWorkflow}`);
+  console.log(`  Secrets  : ${res.secretAlerts.length > 0 ? "WARNING — " + res.secretAlerts.join(", ") : "None detected"}`);
+  console.log("\nTips:");
+  for (const t of res.tips) console.log(`  - ${typeof t === "string" ? t : t.text}`);
+  console.log(`\nOptimized Prompt:\n${res.optimizedPrompt}`);
 }
 
 function cmdClean() {
@@ -652,6 +674,7 @@ Commands:
   ui [--port 4319] [--open]       Launch the live Token Usage & Remaining-Quota Web Dashboard
   stats [--json] [--reset]        Print current usage, remaining quota, and tokens saved
   mode [balanced|max-savings|gentle] Switch 1-click token-saving & guardrail preset
+  optimize "<prompt>" [--json]    Analyze & trim a draft prompt locally + check for secret leaks
   init-project [dir] [--force]    Generate a lean, cache-friendly CLAUDE.md for any repo
   install [--global]              Install hooks, code-lens MCP, subagents, skills, statusLine & CLAUDE.md
   install --project <dir>         Install into a single project instead of ~/.claude
@@ -675,6 +698,7 @@ async function main() {
   if (sub === "uninstall") return cmdUninstall(flags);
   if (sub === "stats") return cmdStats(flags);
   if (sub === "mode") return cmdMode(flags);
+  if (sub === "optimize") return cmdOptimize(flags);
   if (sub === "init-project") return cmdInitProject(flags);
   if (sub === "doctor") return cmdDoctor(flags);
   if (sub === "clean") return cmdClean();
