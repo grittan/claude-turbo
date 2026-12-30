@@ -50,10 +50,10 @@ function readJsonBody(req) {
 
 const SECURITY_HEADERS = {
   "X-Content-Type-Options": "nosniff",
-  "X-Frame-Options": "DENY",
   "Referrer-Policy": "no-referrer",
+  // Allow framing strictly by localhost / Claude Desktop built-in browser/preview panes (blocks external sites)
   "Content-Security-Policy":
-    "default-src 'self'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src 'self' data:; connect-src 'self'; frame-ancestors 'none'",
+    "default-src 'self'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src 'self' data:; connect-src 'self'; frame-ancestors 'self' http://127.0.0.1:* http://localhost:* http://[::1]:* https://claude.ai",
 };
 
 function sendJson(res, statusCode, obj) {
@@ -165,7 +165,7 @@ export function startDashboardServer(options = {}) {
         sendJson(res, 200, {
           ok: true,
           service: "claude-turbo-ui",
-          version: "1.6.1",
+          version: "1.6.2",
           port: actualPort,
         });
         return;

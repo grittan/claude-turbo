@@ -16,7 +16,8 @@ Pure Node.js (`>=18`) — works natively on **Windows, macOS, and Linux** with n
 - **1-Click Push Commands to the Claude App**: Click any command chip (`/clear`, `/compact`, `/plan-first`, `/smart-debug`, `/audit-diff`, `/handoff`, `/turbo-stats`) to bring Claude Desktop to the front and paste it directly into your prompt box (or send via SEP-1865 `ui/message` inside the embedded MCP App), with rich hover descriptions, `Paste Only` / `Auto-Send ↵` toggle, strict 7-command allowlist, and mandatory confirmation before `/clear`.
 - **Single-Row Cockpit, Live Claude Desktop Quota Sync & `~N Turns Left`**: Automatically syncs your real **5-hour & 7-day remaining quotas** directly from Claude Desktop (`plan-usage-history.json`) or Claude Code's `statusLine`, detects **1M extended-context models**, shows **30-Day Subscription Value** (`$X API-equiv · N× plan`) for Pro/Max vs USD caps for API, aligns daily charts to your **local timezone**, and includes **✨ Local Prompt Optimizer (`P`)**, **Quick Guide (`?`)**, and **1-Click Health Check (`Health`)**.
 - **1-Click Operating Modes (`🛡 Balanced` | `⚡ Max Savings` | `🪶 Gentle`)**: Tune all thresholds and guardrails together in one click from the UI, CLI (`node cli/turbo.mjs mode <name>`), or Claude Desktop's **`+`** menu.
-- **1-Click Launch Inside Claude Desktop's `+` Menu**: Exposes **7 native MCP Prompts** (`⚡ Open Claude Turbo Dashboard`, `🧹 Audit Startup Context & Unused MCP Bloat`, `⚡ Find & Read Symbol (1-Turn)`, `📊 Quick Token Stats & Quota Left`, `🤖 Run Smart Workflow`, `🔍 Trace Refactor Impact Map`, `🎛️ Switch Mode`) right inside Claude Desktop's `+` button.
+- **Auto-Loads Inside Claude's Built-In Browser on Every Launch**: Whenever Claude Desktop or Claude Code opens, `claude-turbo` silently starts `http://127.0.0.1:4319` in the background, registers `.claude/launch.json` for Claude's built-in Preview pane (`preview_start "claude-turbo"`), and opens inside Claude's built-in Browser automatically (`🌐 Auto-Open in Claude` toggle in Controls, `/turbo-browser`, or `Ctrl+Shift+B` / `Cmd+Shift+B`).
+- **1-Click Launch Inside Claude Desktop's `+` Menu**: Exposes **8 native MCP Prompts** (`🌐 Open Claude Turbo in Claude's Built-in Browser`, `⚡ Open Claude Turbo Dashboard`, `🧹 Audit Startup Context & Unused MCP Bloat`, `⚡ Find & Read Symbol (1-Turn)`, `📊 Quick Token Stats & Quota Left`, `🤖 Run Smart Workflow`, `🔍 Trace Refactor Impact Map`, `🎛️ Switch Mode`) right inside Claude Desktop's `+` button.
 - **Embedded Interactive MCP App (`ui://claude-turbo/dashboard`)**: Renders directly inside Claude Desktop with **Mini HUD** (mode + cache TTL + turns left), **Picture-in-Picture (`PiP`)**, **Fullscreen**, **Clickable Session Row Inspector**, **Models / Projects / Savings ROI tabs**, and **Obsidian Dark / Daylight Light themes** auto-synced with Claude Desktop.
 - **Real-Time SSE Web Dashboard (`http://127.0.0.1:4319`)**: Streams live updates over Server-Sent Events (`/api/stream`) with `mtime`-cached JSONL transcript parsing (10–50× faster, near-0% idle CPU), O(1) `<0.5 ms` `totals.json` telemetry, **Efficiency Score (`A+ · 96/100`)**, **Copy Report**, and keyboard shortcuts (`P`, `A`, `R`, `D`, `M`, `T`, `L`, `1–5`, `?`, `Esc`).
 - **In-Terminal Live Status Bar (`statusLine`)**: Displays active mode icon (`🛡`/`⚡`/`🪶`), model, context bar + tokens left, proactive `⚠ /handoff` alert, 5h/7d quota + reset countdown, live **`🔥` prompt-cache TTL**, lifetime tokens saved, and session cost.
@@ -113,7 +114,7 @@ Run `node cli/turbo.mjs benchmark` on any repo to measure your own savings acros
 ## 🚀 Quick Start
 
 ### Option 1 — One-Click Installer (Recommended)
-Download **`claude-turbo-v1.6.1.zip`** from the [Releases page](https://github.com/grittan/claude-turbo/releases), extract it anywhere you'd like to keep it, and run:
+Download **`claude-turbo-v1.6.2.zip`** from the [Releases page](https://github.com/grittan/claude-turbo/releases), extract it anywhere you'd like to keep it, and run:
 
 - **Windows**: Double-click **`install.bat`** *(checks Node.js 18+, installs globally for Claude Code + Claude Desktop, runs health check, optionally adds Desktop shortcuts, and launches the live dashboard)*.
 - **macOS / Linux**:
@@ -134,27 +135,23 @@ node cli/turbo.mjs install --global             # Install for Claude Code + Clau
 node cli/turbo.mjs ui --open                    # Open live web dashboard (http://127.0.0.1:4319)
 ```
 
-### 🖥️ How to Open & Use Inside the Claude App (Step-by-Step)
+### 🖥️ How to Open & Auto-Load Inside Claude's Built-In Browser (Step-by-Step)
 
-Because **Claude Desktop** is a signed Electron app, no external tool can add permanent buttons to its outer window frame — instead, `claude-turbo` integrates natively through Claude's official **MCP App** and **`+` / `/` menus** (the installer automatically updates both modern Windows MSIX `%LOCALAPPDATA%\Claude-Data\claude_*\claude_desktop_config.json` and classic `%APPDATA%\Claude\claude_desktop_config.json`, plus macOS/Linux paths):
+`claude-turbo` automatically starts its local server (`http://127.0.0.1:4319`) every time Claude Desktop or Claude Code launches, installs `.claude/launch.json` for Claude Desktop's built-in Preview pane, and works natively across **every tab** inside Claude Desktop (installer updates modern Windows MSIX `%LOCALAPPDATA%\Claude-Data\claude_*\claude_desktop_config.json`, classic `%APPDATA%\Claude\claude_desktop_config.json`, `~/.claude/launch.json`, and macOS/Linux paths):
 
 1. **Quit & Reopen Claude Desktop Completely Once**
-   - On Windows, right-click the **Claude** icon in the system tray (bottom-right) → **Quit** (on macOS, `Cmd+Q`), then reopen Claude Desktop so it loads the `code-lens` MCP server.
-2. **In Claude Desktop's Chat Tab (Clickable `+` Menu + Embedded Dashboard)**
-   - Click the **`+`** button next to the message box → **`Add from code-lens`**.
-   - Pick any of the 7 built-in shortcuts:
-     - **`⚡ Open Claude Turbo Dashboard`** — embeds the full live interactive cockpit right inside your chat.
+   - On Windows, right-click the **Claude** icon in the system tray (bottom-right) → **Quit** (on macOS, `Cmd+Q`), then reopen Claude Desktop. From that point on, `code-lens` automatically starts `http://127.0.0.1:4319` silently every time Claude opens!
+2. **In Claude Desktop's Code / Cowork Tab (Auto-Loads Inside Claude's Built-In Browser Pane)**
+   - With **`🌐 Auto-Open in Claude`** enabled (default ON in Controls), new sessions automatically open **`http://127.0.0.1:4319`** inside Claude's built-in Browser / Preview pane (`preview_start "claude-turbo"`).
+   - You can also open or refocus it anytime by typing **`/turbo-browser`**, pressing **`Ctrl+Shift+B`** (`Cmd+Shift+B` on macOS) and opening `http://127.0.0.1:4319` (or `http://127.0.0.1:4319/?mini=1`), or picking **`+`** → **`Add from code-lens`** → **`🌐 Open Claude Turbo in Claude's Built-in Browser`**.
+3. **In Claude Desktop's Chat Tab (Clickable `+` Menu + Inline Embedded MCP App)**
+   - Click the **`+`** button next to the message box → **`Add from code-lens`** and pick any of the **8 built-in shortcuts**:
+     - **`🌐 Open Claude Turbo in Claude's Built-in Browser`** — opens `http://127.0.0.1:4319` inside Claude's browser/preview pane.
+     - **`⚡ Open Claude Turbo Dashboard`** — embeds the full live interactive cockpit right inside your chat (click **`Pin PiP`** to float it over your chat, **`Mini`** for a single-row HUD, or **`Fullscreen`**).
      - **`🧹 Audit Startup Context & Unused MCP Bloat`** — inspect fixed per-turn tokens & unused 30d MCP servers.
-     - **`📊 Quick Token Stats & Quota Left`** — instant live remaining-quota summary.
-     - **`🎛️ Switch Mode`** — switch between Balanced / Max Savings / Gentle in 1 click.
-     - **`⚡ Find & Read Symbol (1-Turn)`** — locate & read a function/class in one call.
-     - **`🤖 Run Smart Workflow`** / **`🔍 Trace Refactor Impact Map`**.
-   - Inside the embedded dashboard, click **`Pin PiP`** to float a compact live quota strip over your chat while you work, **`Mini`** for a single-row HUD, or **`Fullscreen`** to expand all charts and controls.
-3. **In Claude Desktop's Code Tab or Claude Code CLI (`/` Commands)**
-   - Type **`/`** in the prompt box to access `/turbo-stats`, `/plan-first`, `/smart-debug`, `/audit-diff`, `/handoff`, and `/mcp__code-lens__claude-turbo-dashboard`.
-4. **Optional: Always-Visible Floating Mini-HUD Bar Alongside Claude**
-   - Open **`http://127.0.0.1:4319/?mini=1`** (or press **`M`** inside the browser dashboard) to keep a sleek single-row live bar (`Mode`, `Ctx`, `5h`, `7d`, `Saved`) right next to Claude Desktop.
-   - Tip: If your plan preset in the top bar doesn't match your real tier (`Pro`, `Max 5x`, `Max 20x`, or `API`), select it from the dropdown — or click the auto-detected **`Match Claude Max ...?`** button in the top summary strip.
+     - **`📊 Quick Token Stats & Quota Left`** / **`🎛️ Switch Mode`** / **`⚡ Find & Read Symbol (1-Turn)`** / **`🤖 Run Smart Workflow`** / **`🔍 Trace Refactor Impact Map`**.
+4. **In Claude Code CLI (`/` Commands)**
+   - Type **`/`** in the prompt box to access `/turbo-browser`, `/turbo-stats`, `/plan-first`, `/smart-debug`, `/audit-diff`, `/handoff`, and `/mcp__code-lens__claude-turbo-dashboard`.
 
 ### Useful Commands
 ```bash

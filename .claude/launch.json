@@ -1,0 +1,12 @@
+{
+  "version": "0.0.1",
+  "configurations": [
+    {
+      "name": "claude-turbo",
+      "runtimeExecutable": "node",
+      "runtimeArgs": ["cli/turbo.mjs", "ui", "--port", "4319", "--keep-alive"],
+      "port": 4319,
+      "autoPort": false
+    }
+  ]
+}

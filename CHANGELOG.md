@@ -2,6 +2,18 @@
 
 All notable changes to **claude-turbo** are documented in this file.
 
+## [1.6.2] — 2026-12-30
+
+### Added
+- **Auto-Load Inside Claude's Built-In Browser / Preview Pane on Every Launch (`lib/ensure-dashboard.mjs`, `.claude/launch.json`, `skills/turbo-browser/SKILL.md`, `mcp/code-lens.mjs`, `hooks/session-orient.mjs`)**:
+  - **Zero-Touch Background Boot on Every Claude Open**: Whenever Claude Desktop starts (`code-lens` `initialize`) or a Claude Code session begins (`SessionStart`), `ensureDashboardRunning()` silently ensures the local dashboard server (`http://127.0.0.1:4319`) is live in the background — no manual terminal or Desktop shortcut needed.
+  - **Native Claude Desktop Preview Configuration (`.claude/launch.json`) & `--keep-alive`**: Automatically installs `"claude-turbo"` into `~/.claude/launch.json` (and Cowork workspace `.claude/launch.json` / project `.claude/launch.json`) using `node cli/turbo.mjs ui --port 4319 --keep-alive` so Claude Desktop's Preview pane (`preview_start`) docks cleanly alongside your chat even when the server is already running.
+  - **Auto-Open in Claude's Built-In Browser + Toggle (`🌐 Auto-Open in Claude`)**: `SessionStart` and `CLAUDE.global.md` automatically open `http://127.0.0.1:4319` inside Claude Desktop's built-in Browser / Preview pane once per session (never an external system browser), with a 1-click toggle right in the Dashboard Controls card (`ui.autoOpenInClaudeBrowser`).
+  - **New `/turbo-browser` Skill & 8th Claude Desktop `+` Menu Prompt (`🌐 Open Claude Turbo in Claude's Built-in Browser`)**: Opens `http://127.0.0.1:4319` (or `?mini=1`) directly inside Claude's built-in browser/preview pane, or falls back seamlessly to the embedded MCP App (`show_dashboard`) in Chat tab.
+  - **Official MCP Apps Capability & Local Frame CSP (`mcp/code-lens.mjs`, `ui/server.mjs`)**: Advertises `capabilities.extensions["io.modelcontextprotocol/ui"]` during MCP initialization, replaces hard `X-Frame-Options: DENY` with strict local `frame-ancestors 'self' http://127.0.0.1:* http://localhost:* http://[::1]:* https://claude.ai` (so Claude Desktop's Preview pane can frame it while blocking external clickjacking), and adds responsive narrow-pane styling for side-by-side Claude Browser docking.
+
+---
+
 ## [1.6.1] — 2026-12-28
 
 ### Fixed & Optimized (Full End-to-End Codebase Audit)

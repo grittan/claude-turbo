@@ -240,7 +240,15 @@
       .hero-grid, .viz-grid, .bottom-grid { grid-template-columns: 1fr; }
       .kpi-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
     }
-    @media (max-width: 600px) { .kpi-grid { grid-template-columns: 1fr; } }
+    @media (max-width: 680px) {
+      body { padding: 12px 12px 32px; }
+      .brand p { display: none; }
+      .kpi-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+      .ring-wrap { width: 88px; height: 88px; }
+      .ring-wrap svg { width: 88px; height: 88px; }
+      .big-left { font-size: 18px; }
+    }
+    @media (max-width: 440px) { .kpi-grid { grid-template-columns: 1fr; } }
 
     /* Cards */
     .card {
@@ -959,9 +967,13 @@
             <div><strong>Auto-Orient</strong><small>Branch, stack &amp; learned cmds</small></div>
             <label class="switch"><input type="checkbox" id="togOrient" /><span class="slider"></span></label>
           </div>
-          <div class="toggle-row" style="grid-column: 1 / -1;" data-tip-title="Secret &amp; Safety Guard (v1.3)" data-tip="Asks confirmation before reading .env/private keys, writing hardcoded API keys (AWS, GitHub, Anthropic, OpenAI, Stripe, PEM), or running destructive git/rm/curl-pipe commands.">
-            <div><strong>🔒 Secret &amp; Safety Guard</strong><small>Protects .env, API keys &amp; asks before destructive git/shell actions</small></div>
+          <div class="toggle-row" data-tip-title="Secret &amp; Safety Guard (v1.3)" data-tip="Asks confirmation before reading .env/private keys, writing hardcoded API keys (AWS, GitHub, Anthropic, OpenAI, Stripe, PEM), or running destructive git/rm/curl-pipe commands.">
+            <div><strong>🔒 Secret &amp; Safety Guard</strong><small>.env, API keys &amp; risky shell/git</small></div>
             <label class="switch"><input type="checkbox" id="togSecret" /><span class="slider"></span></label>
+          </div>
+          <div class="toggle-row" data-tip-title="Auto-Open Inside Claude Browser (v1.6.2)" data-tip="Auto-starts the local server whenever Claude launches and instructs new Claude Desktop sessions to open http://127.0.0.1:4319 inside Claude's built-in Browser / Preview pane automatically.">
+            <div><strong>🌐 Auto-Open in Claude</strong><small>Load in Claude's browser on start</small></div>
+            <label class="switch"><input type="checkbox" id="togAutoBrowser" /><span class="slider"></span></label>
           </div>
         </div>
 
@@ -1045,12 +1057,11 @@
     <div class="modal" style="max-width: 540px;">
       <h2>⚡ Quick Guide to Claude Turbo</h2>
       <div class="guide-block">
-        <h3>1. Where to Launch &amp; Push Commands to the Claude App</h3>
+        <h3>1. Open Inside Claude's Built-In Browser (Loads Automatically!)</h3>
         <ul>
-          <li><strong>1-Click Push Commands</strong>: Click any command chip in the <strong>Push to Claude</strong> bar to bring Claude Desktop to the front and paste it straight into your prompt box (toggle <strong>Auto-Send ↵</strong> to submit automatically; <code>/clear</code> always asks first).</li>
-          <li><strong>Claude Desktop — Chat tab</strong>: Click the <strong>+</strong> button next to the message box → <strong>Add from code-lens</strong> → <strong>⚡ Open Claude Turbo Dashboard</strong> (then click <strong>Pin PiP</strong> to float it while chatting).</li>
-          <li><strong>Claude Desktop — Code tab / CLI</strong>: Type <code>/turbo-stats</code> or <code>/mcp__code-lens__claude-turbo-dashboard</code> in the prompt box.</li>
-          <li><strong>Standalone Mini-HUD</strong>: Press <strong>M</strong> (or open <code>http://127.0.0.1:4319/?mini=1</code>) for a compact floating bar alongside Claude.</li>
+          <li><strong>Automatic on Every Claude Launch</strong>: Whenever Claude opens, <code>code-lens</code> automatically boots <code>http://127.0.0.1:4319</code> in the background and <code>SessionStart</code> opens it inside Claude Desktop's built-in Browser / Preview pane (toggle via <strong>🌐 Auto-Open in Claude</strong> in Controls).</li>
+          <li><strong>Manual Anytime Inside Claude</strong>: Type <code>/turbo-browser</code>, press <strong>Ctrl+Shift+B</strong> (<strong>Cmd+Shift+B</strong> on Mac) to toggle Claude's built-in Browser pane to <code>http://127.0.0.1:4319</code>, or click <strong>+</strong> → <strong>Add from code-lens</strong> → <strong>🌐 Open Claude Turbo in Claude's Built-in Browser</strong> (or <strong>⚡ Open Claude Turbo Dashboard</strong> for the inline MCP App + <strong>Pin PiP</strong>).</li>
+          <li><strong>1-Click Push Commands</strong>: Click any chip in the <strong>Push to Claude</strong> bar to paste it straight into your Claude prompt box (<code>/clear</code> always confirms first).</li>
         </ul>
       </div>
       <div class="guide-block">
@@ -1142,7 +1153,7 @@
   </div>
 
   <script>
-    const UI_VERSION = "1.6.1";
+    const UI_VERSION = "1.6.2";
     const CIRC = 2 * Math.PI * 44;
     const IS_MCP_APP = window.parent && window.parent !== window;
     let state = {
@@ -1826,6 +1837,7 @@
       document.getElementById("togMonitor").checked = cfg.contextMonitor?.enabled !== false;
       document.getElementById("togOrient").checked = cfg.sessionOrient?.enabled !== false;
       document.getElementById("togSecret").checked = cfg.secretGuard?.enabled !== false;
+      document.getElementById("togAutoBrowser").checked = cfg.ui?.autoOpenInClaudeBrowser !== false;
 
       const auto = cfg.autoWorkflows || {};
       document.getElementById("togAuto").checked = auto.enabled !== false;
@@ -2061,6 +2073,9 @@
     document.getElementById("togMonitor").addEventListener("change", (e) => saveToggle({ contextMonitor: e.target.checked }));
     document.getElementById("togOrient").addEventListener("change", (e) => saveToggle({ sessionOrient: e.target.checked }));
     document.getElementById("togSecret").addEventListener("change", (e) => saveToggle({ secretGuard: e.target.checked }));
+    document.getElementById("togAutoBrowser").addEventListener("change", (e) =>
+      saveToggle({ autoOpenInClaudeBrowser: e.target.checked, autoStartServer: e.target.checked ? true : undefined }, "Built-in browser auto-open updated")
+    );
     document.getElementById("togAuto").addEventListener("change", (e) => saveToggle({ autoWorkflows: e.target.checked }));
 
     document.getElementById("chkPlan").addEventListener("change", (e) => saveToggle({ autoPlanFirst: e.target.checked }));
@@ -2558,7 +2573,7 @@
         try {
           const initRes = await mcpSendRequest("ui/initialize", {
             protocolVersion: "2026-01-26",
-            appInfo: { name: "claude-turbo", version: "1.6.1" },
+            appInfo: { name: "claude-turbo", version: "1.6.2" },
             appCapabilities: {
               availableDisplayModes: ["inline", "fullscreen", "pip"],
             },

@@ -28,6 +28,7 @@ import {
   updateSettingsAction,
 } from "../lib/dashboard-actions.mjs";
 import { runDoctorChecks } from "../lib/doctor.mjs";
+import { ensureDashboardRunning } from "../lib/ensure-dashboard.mjs";
 import { querySavedLog } from "../lib/log-search.mjs";
 import { optimizePrompt } from "../lib/prompt-optimizer.mjs";
 import { pushCommandToClaudeApp } from "../lib/push-to-claude.mjs";
@@ -36,7 +37,7 @@ import { buildDashboardSnapshot } from "../lib/usage-scanner.mjs";
 
 const SERVER_INFO = {
   name: "code-lens",
-  version: "1.6.1",
+  version: "1.6.2",
 };
 
 export const DASHBOARD_UI_URI = "ui://claude-turbo/dashboard";
@@ -244,6 +245,8 @@ const TOOLS = [
         autoSmartDebug: { type: "boolean" },
         autoAuditDiff: { type: "boolean" },
         autoHandoff: { type: "boolean" },
+        autoOpenInClaudeBrowser: { type: "boolean" },
+        autoStartServer: { type: "boolean" },
         handoffContextPercent: { type: "number" },
         auditAfterFiles: { type: "number" },
       },
@@ -332,12 +335,30 @@ function resolveTargetPath(p) {
   return path.isAbsolute(p) ? p : path.resolve(process.cwd(), p);
 }
 
+function kickOffDashboardAutoStart() {
+  try {
+    if (process.env.CLAUDE_TURBO_NO_AUTOSTART === "1") return;
+    const cfg = loadConfig();
+    if (cfg.ui?.autoStartServer === false) return;
+    const port = Number(cfg.ui?.port || process.env.PORT || 4319);
+    // Non-blocking background startup so Claude Desktop always has http://127.0.0.1:4319 ready on launch
+    ensureDashboardRunning({ port, waitMs: 2500 }).catch(() => {});
+  } catch {
+    // Never disrupt MCP stdio protocol
+  }
+}
+
 function handleToolCall(name, args = {}) {
   try {
     if (name === "show_dashboard") {
+      if (!args.demo) kickOffDashboardAutoStart();
       const snap = args.demo ? buildDemoSnapshot() : buildDashboardSnapshot();
+      const port = Number(loadConfig().ui?.port || 4319);
+      const summary =
+        formatSnapshotTextSummary(snap) +
+        `\nBuilt-in Browser URL: http://127.0.0.1:${port} (or http://127.0.0.1:${port}/?mini=1 for compact side-pane HUD)`;
       return {
-        content: [{ type: "text", text: formatSnapshotTextSummary(snap) }],
+        content: [{ type: "text", text: summary }],
         structuredContent: snap,
       };
     }
@@ -655,6 +676,14 @@ const PROMPTS = [
     description: "Inspect fixed per-turn tokens eaten by CLAUDE.md, skills, agents, and MCP servers unused in 30 days.",
     arguments: [],
   },
+  {
+    name: "claude-turbo-browser",
+    title: "🌐 Open Claude Turbo in Claude's Built-in Browser",
+    description: "Auto-start the local cockpit and open http://127.0.0.1:4319 inside Claude Desktop's built-in Browser / Preview pane.",
+    arguments: [
+      { name: "mini", description: "Optional: 'true' to open compact Mini-HUD mode (?mini=1).", required: false },
+    ],
+  },
 ];
 
 function handleGetPrompt(name, args = {}) {
@@ -774,6 +803,24 @@ function handleGetPrompt(name, args = {}) {
       ],
     };
   }
+  if (name === "claude-turbo-browser") {
+    kickOffDashboardAutoStart();
+    const port = Number(loadConfig().ui?.port || 4319);
+    const mini = String(args?.mini || "").toLowerCase() === "true";
+    const url = `http://127.0.0.1:${port}${mini ? "/?mini=1" : ""}`;
+    return {
+      description: "Open the live Claude Turbo cockpit inside Claude's built-in Browser / Preview pane.",
+      messages: [
+        {
+          role: "user",
+          content: {
+            type: "text",
+            text: `Open ${url} right now inside Claude's own built-in Browser or Preview pane (use preview_start "claude-turbo" or Claude's built-in browser tool — do NOT open an external system browser). If no browser/preview pane is available in this tab, call code-lens \`show_dashboard\` to render it inline here.`,
+          },
+        },
+      ],
+    };
+  }
   return null;
 }
 
@@ -783,6 +830,8 @@ function handleMessage(msg) {
   if (id === undefined || id === null) return;
 
   if (method === "initialize") {
+    // Automatically ensure the local live dashboard server is up whenever Claude Desktop opens
+    kickOffDashboardAutoStart();
     const clientVersion = params?.protocolVersion || "2025-03-26";
     sendResult(id, {
       protocolVersion: clientVersion,
@@ -790,6 +839,11 @@ function handleMessage(msg) {
         tools: { listChanged: false },
         resources: { listChanged: false },
         prompts: { listChanged: false },
+        extensions: {
+          "io.modelcontextprotocol/ui": {
+            mimeTypes: ["text/html;profile=mcp-app"],
+          },
+        },
       },
       serverInfo: SERVER_INFO,
     });

@@ -38,6 +38,11 @@
     "enabled": true,
     "maxScriptsShown": 8
   },
+  "ui": {
+    "port": 4319,
+    "autoStartServer": true,
+    "autoOpenInClaudeBrowser": true
+  },
   "autoWorkflows": {
     "enabled": true,
     "autoPlanFirst": true,

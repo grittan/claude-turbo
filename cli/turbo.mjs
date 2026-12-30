@@ -11,6 +11,7 @@ import { buildRepoMap, extractOutline, findAndReadSymbols, formatOutline, readSy
 import { PLUGIN_ROOT, estimateTokens, getStateDir, pruneStaleSessions, resetAllMetrics, rotateMetricsIfNeeded } from "../lib/config.mjs";
 import { applyModeAction } from "../lib/dashboard-actions.mjs";
 import { runDoctorChecks } from "../lib/doctor.mjs";
+import { ensureDashboardRunning } from "../lib/ensure-dashboard.mjs";
 import { OPERATING_MODES } from "../lib/modes.mjs";
 import { addProjectNote, readProjectMemory } from "../lib/project-memory.mjs";
 import { optimizePrompt } from "../lib/prompt-optimizer.mjs";
@@ -20,7 +21,7 @@ import { startDashboardServer } from "../ui/server.mjs";
 const CLAUDE_MD_START = "<!-- claude-turbo:start -->";
 const CLAUDE_MD_END = "<!-- claude-turbo:end -->";
 const MANAGED_AGENTS = ["scout.md", "verifier.md", "reviewer.md"];
-const MANAGED_SKILLS = ["plan-first", "smart-debug", "handoff", "audit-diff", "turbo-stats"];
+const MANAGED_SKILLS = ["plan-first", "smart-debug", "handoff", "audit-diff", "turbo-stats", "turbo-browser"];
 
 function normSlash(p) {
   return p.replace(/\\/g, "/");
@@ -201,9 +202,11 @@ function resolveInstallTargets(flags) {
       rootDir: projRoot,
       claudeDir,
       settingsPath: path.join(claudeDir, "settings.json"),
+      launchPath: path.join(claudeDir, "launch.json"),
       claudeMdPath: path.join(projRoot, "CLAUDE.md"),
       mcpPath: path.join(projRoot, ".mcp.json"),
       desktopConfigPaths: [],
+      extraLaunchPaths: [],
       agentsDir: path.join(claudeDir, "agents"),
       skillsDir: path.join(claudeDir, "skills"),
     };
@@ -213,14 +216,21 @@ function resolveInstallTargets(flags) {
   const desktopConfigPaths = flags["desktop-config"]
     ? [path.resolve(flags["desktop-config"])]
     : getDefaultDesktopConfigPaths(homeDir);
+  const extraLaunchPaths = [];
+  const coworkDir = path.join(homeDir, "Claude");
+  if (!flags["claude-dir"] && fs.existsSync(coworkDir)) {
+    extraLaunchPaths.push(path.join(coworkDir, ".claude", "launch.json"));
+  }
   return {
     mode: "global",
     rootDir: homeDir,
     claudeDir,
     settingsPath: path.join(claudeDir, "settings.json"),
+    launchPath: path.join(claudeDir, "launch.json"),
     claudeMdPath: path.join(claudeDir, "CLAUDE.md"),
     mcpPath: path.join(homeDir, ".claude.json"),
     desktopConfigPaths,
+    extraLaunchPaths,
     agentsDir: path.join(claudeDir, "agents"),
     skillsDir: path.join(claudeDir, "skills"),
   };
@@ -331,6 +341,27 @@ function cmdInstall(flags) {
     actions.push(`Updated lean efficiency rules in ${targets.claudeMdPath}`);
   }
 
+  // 5. Register Claude Desktop Built-In Preview/Browser launch config (.claude/launch.json)
+  if (!flags["no-launch"]) {
+    const launchTargets = [targets.launchPath, ...(targets.extraLaunchPaths || [])].filter(Boolean);
+    const cliAbs = normSlash(path.join(PLUGIN_ROOT, "cli", "turbo.mjs"));
+    const turboLaunchEntry = {
+      name: "claude-turbo",
+      runtimeExecutable: "node",
+      runtimeArgs: [cliAbs, "ui", "--port", "4319", "--keep-alive"],
+      port: 4319,
+      autoPort: false,
+    };
+    for (const lp of Array.from(new Set(launchTargets))) {
+      const launchCfg = readJsonSafe(lp, { version: "0.0.1", configurations: [] });
+      launchCfg.version = launchCfg.version || "0.0.1";
+      const prevList = Array.isArray(launchCfg.configurations) ? launchCfg.configurations : [];
+      launchCfg.configurations = [...prevList.filter((c) => c?.name !== "claude-turbo"), turboLaunchEntry];
+      writeJsonFile(lp, launchCfg, dryRun);
+      actions.push(`Registered Claude Preview browser launch config in ${lp}`);
+    }
+  }
+
   for (const a of actions) console.log(`  ✓ ${a}`);
   console.log(`\n${dryRun ? "Dry run complete (no files changed)." : "Installation complete!"}`);
   console.log(`Launch live usage UI anytime: node "${path.join(PLUGIN_ROOT, "cli", "turbo.mjs")}" ui --open`);
@@ -416,6 +447,24 @@ function cmdUninstall(flags) {
     if (fs.existsSync(p)) {
       if (!dryRun) fs.rmSync(p, { recursive: true, force: true });
       console.log(`  ✓ Removed skill ${skillName}`);
+    }
+  }
+
+  for (const lp of [targets.launchPath, ...(targets.extraLaunchPaths || [])].filter(Boolean)) {
+    if (fs.existsSync(lp)) {
+      const launchCfg = readJsonSafe(lp, {});
+      if (Array.isArray(launchCfg.configurations)) {
+        const filtered = launchCfg.configurations.filter((c) => c?.name !== "claude-turbo");
+        if (filtered.length !== launchCfg.configurations.length) {
+          if (filtered.length === 0) {
+            if (!dryRun) fs.unlinkSync(lp);
+          } else {
+            launchCfg.configurations = filtered;
+            writeJsonFile(lp, launchCfg, dryRun);
+          }
+          console.log(`  ✓ Removed claude-turbo Preview launch config from ${lp}`);
+        }
+      }
     }
   }
 
@@ -847,6 +896,14 @@ async function cmdUi(flags) {
   const port = flags.port ? Number(flags.port) : Number(process.env.PORT || 4319);
   const targetUrl = `http://127.0.0.1:${port}`;
 
+  // Fast background auto-start mode (used by /turbo-browser, SessionStart & MCP)
+  if (flags.ensure) {
+    const res = await ensureDashboardRunning({ port });
+    console.log(JSON.stringify(res));
+    if (!res.ok) process.exit(1);
+    return;
+  }
+
   try {
     const { url } = await startDashboardServer({ port });
     console.log(`⚡ claude-turbo Token & Quota Dashboard running at ${url}`);
@@ -863,6 +920,15 @@ async function cmdUi(flags) {
           if (flags.open) {
             openUrlInBrowser(targetUrl);
             console.log("   Opened in your browser.");
+          }
+          // When launched by Claude Desktop's Preview pane (.claude/launch.json), stay alive
+          // attached to the existing server instead of exiting immediately.
+          if (flags["keep-alive"]) {
+            await new Promise((resolve) => {
+              const done = () => resolve();
+              process.once("SIGINT", done);
+              process.once("SIGTERM", done);
+            });
           }
           return;
         }

@@ -8,6 +8,7 @@ import { runBloatAudit } from "../lib/bloat-auditor.mjs";
 import { classifyCommand, compressOutput } from "../lib/cmd-compress.mjs";
 import { buildGitBrief, buildImpactMap, buildRepoMap, extractOutline, findAndReadSymbols, formatOutline, readBatchSymbols, readSymbolSlice, smartSearch } from "../lib/code-analyzer.mjs";
 import { PLUGIN_ROOT, readTotals } from "../lib/config.mjs";
+import { ensureDashboardRunning } from "../lib/ensure-dashboard.mjs";
 import { loadGitignoreMatcher } from "../lib/ignore.mjs";
 import { querySavedLog, summarizeLogErrors } from "../lib/log-search.mjs";
 import { addProjectNote, formatProjectMemoryLine, readProjectMemory, recordEditedFile, recordVerifiedCommand } from "../lib/project-memory.mjs";
@@ -273,7 +274,7 @@ describe("MCP server code-lens & MCP App UI", () => {
     const res = spawnSync(process.execPath, [path.join(PLUGIN_ROOT, "mcp", "code-lens.mjs")], {
       input: requests,
       encoding: "utf8",
-      env: { ...process.env, CLAUDE_TURBO_STATE_DIR: path.join(tmpRoot, "state-mcp") },
+      env: { ...process.env, CLAUDE_TURBO_STATE_DIR: path.join(tmpRoot, "state-mcp"), CLAUDE_TURBO_NO_AUTOSTART: "1" },
     });
 
     assert.equal(res.status, 0, res.stderr);
@@ -282,6 +283,10 @@ describe("MCP server code-lens & MCP App UI", () => {
     assert.equal(lines[0].result.serverInfo.name, "code-lens");
     assert.ok(lines[0].result.capabilities.resources, "must declare resources capability for MCP Apps");
     assert.ok(lines[0].result.capabilities.prompts, "must declare prompts capability for Claude Desktop + menu");
+    assert.ok(
+      lines[0].result.capabilities.extensions?.["io.modelcontextprotocol/ui"]?.mimeTypes?.includes("text/html;profile=mcp-app"),
+      "must advertise io.modelcontextprotocol/ui extension capability"
+    );
 
     const tools = lines[1].result.tools;
     assert.equal(tools.length, 19);
@@ -310,7 +315,8 @@ describe("MCP server code-lens & MCP App UI", () => {
     assert.equal(lines[6].result.structuredContent.isDemo, true);
     assert.equal(lines[7].result.structuredContent.budget.plan, "max20x");
     assert.equal(lines[8].result.structuredContent.config.bashCompression.enabled, false);
-    assert.equal(lines[9].result.prompts.length, 7);
+    assert.equal(lines[9].result.prompts.length, 8);
+    assert.ok(lines[9].result.prompts.some((p) => p.name === "claude-turbo-browser"));
     assert.match(lines[10].result.messages[0].content.text, /show_dashboard/);
   });
 });
@@ -756,17 +762,24 @@ describe("usage-scanner & Web Dashboard UI server", () => {
     const prevStateEnv = process.env.CLAUDE_TURBO_STATE_DIR;
     process.env.CLAUDE_TURBO_STATE_DIR = path.join(tmpRoot, "ui-state");
 
-    const { server, url } = await startDashboardServer({ port: 0, claudeDir: fakeClaude });
+    const { server, url, port } = await startDashboardServer({ port: 0, claudeDir: fakeClaude });
     try {
       const htmlRes = await fetch(`${url}/`);
       assert.equal(htmlRes.status, 200);
+      assert.equal(htmlRes.headers.get("x-frame-options"), null, "must not send X-Frame-Options DENY so Claude Preview pane can frame it");
+      assert.match(htmlRes.headers.get("content-security-policy") || "", /frame-ancestors 'self' http:\/\/127\.0\.0\.1:\*/);
       const html = await htmlRes.text();
       assert.match(html, /What You Have Left Right Now/);
+
+      // Verify ensureDashboardRunning detects already-live server cleanly
+      const ensured = await ensureDashboardRunning({ port, noSpawn: true });
+      assert.equal(ensured.ok, true);
+      assert.equal(ensured.alreadyRunning, true);
 
       const snapRes = await fetch(`${url}/api/snapshot`);
       const snap = await snapRes.json();
       assert.equal(snap.hasRealData, true);
-      assert.equal(snap.version, "1.6.1");
+      assert.equal(snap.version, "1.6.2");
       assert.equal(snap.mode, "balanced");
       assert.ok(snap.promptCache && typeof snap.promptCache.status === "string");
       assert.ok(snap.plainSummary && typeof snap.plainSummary.text === "string");
@@ -814,12 +827,12 @@ describe("usage-scanner & Web Dashboard UI server", () => {
       // Verify /api/doctor & /api/audit endpoints
       const docRes = await fetch(`${url}/api/doctor`);
       const doc = await docRes.json();
-      assert.equal(doc.version, "1.6.1");
+      assert.equal(doc.version, "1.6.2");
       assert.ok(Array.isArray(doc.checks) && doc.checks.length >= 6);
 
       const auditRes = await fetch(`${url}/api/audit?demo=1`);
       const auditBody = await auditRes.json();
-      assert.equal(auditBody.version, "1.6.1");
+      assert.equal(auditBody.version, "1.6.2");
       assert.ok(auditBody.baselineTokens > 0);
       assert.ok(Array.isArray(auditBody.recommendations) && auditBody.recommendations.length > 0);
 
@@ -908,12 +921,13 @@ describe("usage-scanner & Web Dashboard UI server", () => {
       const setRes = await fetch(`${url}/api/settings`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ readGuard: false, grepGuard: false, duplicateReadGuard: false, handoffContextPercent: 70, auditAfterFiles: 4 }),
+        body: JSON.stringify({ readGuard: false, grepGuard: false, duplicateReadGuard: false, autoOpenInClaudeBrowser: false, handoffContextPercent: 70, auditAfterFiles: 4 }),
       });
       const updatedCfg = await setRes.json();
       assert.equal(updatedCfg.config.readGuard.enabled, false);
       assert.equal(updatedCfg.config.grepGuard.enabled, false);
       assert.equal(updatedCfg.config.duplicateReadGuard.enabled, false);
+      assert.equal(updatedCfg.config.ui.autoOpenInClaudeBrowser, false);
       assert.equal(updatedCfg.config.autoWorkflows.handoffContextPercent, 70);
       assert.equal(updatedCfg.config.autoWorkflows.auditAfterFiles, 4);
     } finally {
@@ -959,6 +973,10 @@ describe("CLI installer idempotency & clean uninstall", () => {
     assert.ok(desk.mcpServers.existing, "must preserve pre-existing Claude Desktop MCP servers");
     assert.ok(desk.mcpServers["code-lens"]);
 
+    const launchJson = JSON.parse(fs.readFileSync(path.join(fakeClaudeDir, "launch.json"), "utf8"));
+    assert.ok(launchJson.configurations.some((c) => c.name === "claude-turbo" && c.port === 4319));
+    assert.ok(fs.existsSync(path.join(fakeClaudeDir, "skills", "turbo-browser", "SKILL.md")));
+
     // Uninstall cleanly
     const r3 = spawnSync(process.execPath, [cli, "uninstall", "--global", "--claude-dir", fakeClaudeDir, "--home-dir", fakeHome, "--desktop-config", fakeDesktopCfg], { encoding: "utf8" });
     assert.equal(r3.status, 0, r3.stderr);
@@ -972,6 +990,8 @@ describe("CLI installer idempotency & clean uninstall", () => {
     assert.equal(afterSettings.hooks, undefined);
     assert.equal(afterSettings.statusLine, undefined);
     assert.equal(afterSettings.permissions, undefined, "uninstall must cleanly remove managed deny rules");
+    assert.equal(fs.existsSync(path.join(fakeClaudeDir, "launch.json")), false, "uninstall must clean managed launch.json");
+    assert.equal(fs.existsSync(path.join(fakeClaudeDir, "skills", "turbo-browser")), false);
 
     const afterDesk = JSON.parse(fs.readFileSync(fakeDesktopCfg, "utf8"));
     assert.ok(afterDesk.mcpServers.existing);
@@ -1011,7 +1031,7 @@ describe("v1.6.0 features: Bloat Auditor, Prompt-Cache TTL, Saved-Log Query, Ext
     );
 
     const rep = runBloatAudit({ claudeDir: fakeClaude, homeDir: fakeHome, projectDir: projDir, includeDesktop: false });
-    assert.equal(rep.version, "1.6.1");
+    assert.equal(rep.version, "1.6.2");
     assert.ok(rep.baselineTokens > 1500, "should sum bloated CLAUDE.md + MCP servers + skills + agents");
     const lens = rep.mcpServers.find((m) => m.name === "code-lens");
     const jira = rep.mcpServers.find((m) => m.name === "dormant-jira");
@@ -1219,5 +1239,16 @@ describe("v1.6.0 features: Bloat Auditor, Prompt-Cache TTL, Saved-Log Query, Ext
       }
     );
     assert.equal(cacheInfo.status, "cold", "expired last_turn_ms must report cold despite fresh updatedAt");
+
+    // 5. SessionStart injects built-in Claude Browser auto-open directive by default
+    const orientScript = path.join(PLUGIN_ROOT, "hooks", "session-orient.mjs");
+    const rOrient = spawnSync(process.execPath, [orientScript], {
+      input: JSON.stringify({ cwd: PLUGIN_ROOT }),
+      encoding: "utf8",
+      env: { ...env, CLAUDE_TURBO_NO_AUTOSTART: "1" },
+    });
+    assert.equal(rOrient.status, 0);
+    assert.match(rOrient.stdout, /Cockpit live: http:\/\/127\.0\.0\.1:4319/);
+    assert.match(rOrient.stdout, /never an external browser/i);
   });
 });

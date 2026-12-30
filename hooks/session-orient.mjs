@@ -6,6 +6,7 @@ import { execSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
 import { loadConfig, pruneStaleSessions } from "../lib/config.mjs";
+import { ensureDashboardRunning } from "../lib/ensure-dashboard.mjs";
 import { formatProjectMemoryLine, readProjectMemory } from "../lib/project-memory.mjs";
 
 async function readStdin() {
@@ -60,6 +61,13 @@ async function main() {
 
     const cwd = payload.cwd || process.cwd();
     pruneStaleSessions(7);
+
+    // Ensure local dashboard server is running in background every time Claude opens
+    const uiPort = Number(cfg.ui?.port || process.env.PORT || 4319);
+    if (cfg.ui?.autoStartServer !== false && process.env.CLAUDE_TURBO_NO_AUTOSTART !== "1") {
+      await ensureDashboardRunning({ port: uiPort, waitMs: 1200 }).catch(() => {});
+    }
+
     const lines = [`[claude-turbo v1.6 | ${path.basename(cwd)}]`];
 
     // Single fast git call for both branch and dirty file count (2x faster SessionStart)
@@ -100,6 +108,11 @@ async function main() {
     lines.push(
       "Tools: code-lens (find_and_read, read_batch, repo_map, file_outline, impact_map, git_brief, query_log) before full Read; delegate broad searches to `scout` (Haiku)."
     );
+    if (cfg.ui?.autoOpenInClaudeBrowser !== false) {
+      lines.push(
+        `Cockpit live: http://127.0.0.1:${uiPort} — if Claude's built-in Browser or Preview pane (preview_start "claude-turbo") is available and not open yet, open it inside Claude once automatically (never an external browser).`
+      );
+    }
 
     process.stdout.write(lines.join("\n") + "\n");
   } catch {

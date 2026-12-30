@@ -8,5 +8,6 @@
 - **Fast Low-Token Navigation**:
   - Use `code-lens` (`find_and_read` for 1-turn symbol lookup, `read_batch`, `repo_map`, `file_outline`, `impact_map`, `git_brief`, `query_log` for saved logs) before full `Read`.
   - Skip lockfiles, minified bundles, build dirs, and unchanged re-reads. Offload broad searches to `scout` (Haiku) and verbose tests to `verifier` (Haiku).
+- **Built-In Browser Cockpit**: At the start of a Claude Desktop session when a built-in Browser or Preview tool (`preview_start` `"claude-turbo"`) is available, open `http://127.0.0.1:4319` inside Claude once (never an external browser). On `/turbo-browser` or `/turbo-stats`, open it inside Claude's browser or embed via `code-lens` `show_dashboard`.
 - **Lean Execution**: Batch parallel calls, run narrowest test first, fix all errors in one pass, lead with results, skip filler.
 <!-- claude-turbo:end -->
