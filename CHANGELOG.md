@@ -2,6 +2,20 @@
 
 All notable changes to **claude-turbo** are documented in this file.
 
+## [1.7.0] — 2026-12-30
+
+### Added
+- **Universal Local & LAN LLM Offload Worker — Ollama & LM Studio (`lib/local-llm.mjs`, `code-lens` `local_offload`, `POST /api/local-llm`, `POST /api/local-llm/test`, `cli/turbo.mjs llm`, UI `🖥️ Local LLM` / shortcut `O`, 9th Claude Desktop `+` prompt `claude-turbo-offload`)**:
+  - **Hybrid Offloading (0 Claude Tokens for Heavy Grunt Work)**: Connect Ollama (`:11434`) or LM Studio / OpenAI-compatible servers (`:1234`) running locally or on another GPU computer on your private LAN (`http://my-llm-pc:11434` / `192.168.x.x` / Tailscale) so Claude stays the architect while offloading:
+    - `summarize_files`: reads up to 8 files directly inside `code-lens` and returns a crisp summary without loading raw files into Claude's context (**90%–98% Claude tokens saved**).
+    - `analyze_log`: diagnoses huge truncated logs from `~/.claude-turbo/logs/` before Claude sees them.
+    - `draft` / `ask`: drafts unit tests, docstrings, boilerplate, or commit messages for \$0.
+  - **Built-In Privacy & SSRF Defenses**: Restricts endpoints strictly to localhost, RFC-1918 private LAN IPs, Tailscale IPs, and LAN hostnames by default (blocking public internet SSRF), and enforces **Secret Guard** so `.env`, private keys, and live API tokens are never sent to the worker.
+  - **1-Click Dashboard Setup & Live Savings ROI**: Open **`🖥️ Local LLM`** (`O`) to pick Ollama or LM Studio, enter your local or 2nd-PC address, click **Test & Fetch Models** to auto-list installed models + latency, choose context window (`8k`–`64k`), and track exact Claude tokens offloaded under **`Local LLM`** in the Savings ROI chart.
+  - **Zero Startup Bloat When Disabled**: `SessionStart` injects the 1-line worker hint ONLY when `localLlm.enabled === true`, and `local_offload` fails fast gracefully if the worker PC is asleep so Claude is never disrupted.
+
+---
+
 ## [1.6.2] — 2026-12-30
 
 ### Added

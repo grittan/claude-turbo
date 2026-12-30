@@ -13,9 +13,11 @@ import {
   buildDemoSnapshot,
   resetMetricsAction,
   updateBudgetAction,
+  updateLocalLlmAction,
   updateSettingsAction,
 } from "../lib/dashboard-actions.mjs";
 import { runDoctorChecks } from "../lib/doctor.mjs";
+import { probeLocalLlm } from "../lib/local-llm.mjs";
 import { optimizePrompt } from "../lib/prompt-optimizer.mjs";
 import { pushCommandToClaudeApp } from "../lib/push-to-claude.mjs";
 import { buildDashboardSnapshot } from "../lib/usage-scanner.mjs";
@@ -165,7 +167,7 @@ export function startDashboardServer(options = {}) {
         sendJson(res, 200, {
           ok: true,
           service: "claude-turbo-ui",
-          version: "1.6.2",
+          version: "1.7.0",
           port: actualPort,
         });
         return;
@@ -241,6 +243,29 @@ export function startDashboardServer(options = {}) {
       if (req.method === "POST" && url.pathname === "/api/optimize-prompt") {
         const body = await readJsonBody(req);
         sendJson(res, 200, optimizePrompt(body.prompt || ""));
+        return;
+      }
+
+      if (req.method === "POST" && url.pathname === "/api/local-llm/test") {
+        const body = await readJsonBody(req);
+        const probe = await probeLocalLlm({
+          endpoint: body.endpoint,
+          provider: body.provider,
+          allowRemote: Boolean(body.allowRemote),
+        });
+        sendJson(res, 200, probe);
+        return;
+      }
+
+      if (req.method === "POST" && url.pathname === "/api/local-llm") {
+        const body = await readJsonBody(req);
+        try {
+          const snap = updateLocalLlmAction(body, { claudeDir });
+          sendJson(res, 200, snap);
+          broadcastSnapshot(snap);
+        } catch (err) {
+          sendJson(res, 400, { error: err.message });
+        }
         return;
       }
 

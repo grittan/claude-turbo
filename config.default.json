@@ -43,6 +43,15 @@
     "autoStartServer": true,
     "autoOpenInClaudeBrowser": true
   },
+  "localLlm": {
+    "enabled": false,
+    "provider": "auto",
+    "endpoint": "http://127.0.0.1:11434",
+    "model": "qwen2.5-coder:14b",
+    "numCtx": 16384,
+    "timeoutMs": 45000,
+    "allowRemote": false
+  },
   "autoWorkflows": {
     "enabled": true,
     "autoPlanFirst": true,

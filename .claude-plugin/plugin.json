@@ -1,6 +1,6 @@
 {
   "name": "claude-turbo",
-  "version": "1.6.2",
+  "version": "1.7.0",
   "description": "Token-saving & task-efficiency suite for Claude Code: code-lens symbol MCP server, automatic output/read compression hooks, Haiku/Sonnet subagents, and structured workflow skills.",
   "author": {
     "name": "claude-turbo"

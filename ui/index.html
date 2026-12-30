@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>claude-turbo v1.6 — Token Usage &amp; Quota Cockpit</title>
+  <title>claude-turbo v1.7 — Token Usage &amp; Quota Cockpit</title>
   <style>
     :root {
       --bg: #0b0f17;
@@ -633,7 +633,7 @@
         <div>
           <div class="brand-row">
             <h1>claude-turbo</h1>
-            <span class="ver-pill">v1.6</span>
+            <span class="ver-pill">v1.7</span>
             <span class="grade-pill" id="effGradePill" data-tip-title="Efficiency Score" data-tip="Live score (0-100) combining Prompt Cache Reuse, Haiku Subagent Routing, Active Shields, and Context Hygiene.">A+ · 96/100</span>
           </div>
           <p>Live Token Usage, Remaining Quota, Burn Forecast &amp; Efficiency Cockpit</p>
@@ -650,6 +650,7 @@
         </select>
         <button id="optimizeBtn" type="button" class="accent-soft" data-tip-title="Local Prompt Optimizer &amp; Secret Check (P)" data-tip="Trim filler, recommend the cheapest smart model (Haiku/Sonnet/Opus), and scan for accidental API keys 100% locally before sending to Claude. Shortcut: P">✨ Optimize</button>
         <button id="auditBtn" type="button" data-tip-title="Startup Context &amp; Unused MCP Auditor (A)" data-tip="Audits fixed tokens loaded on EVERY turn by CLAUDE.md, skills, agents, and MCP servers with 0 calls in the last 30 days. 100% read-only. Shortcut: A">🧹 Audit</button>
+        <button id="localLlmBtn" type="button" data-tip-title="Local / LAN LLM Offload Worker (O)" data-tip="Connect a local or second-computer Ollama / LM Studio GPU so Claude can offload bulky file summaries, log triage, and boilerplate drafting for 0 Claude tokens. Shortcut: O">🖥️ Local LLM</button>
         <button id="budgetBtn" type="button" data-tip-title="Custom Quota Limits (L)" data-tip="Set custom 5-hour token limits, 7-day limits, monthly USD budget, and context window size. Shortcut: L">Limits</button>
         <button id="doctorBtn" type="button" data-tip-title="Run Setup Health Check" data-tip="Verify hooks, MCP server (code-lens), Claude Desktop MCP App + menu prompts, and live statusLine right inside the UI.">Health</button>
         <button id="guideBtn" type="button" data-tip-title="Quick Guide &amp; Shortcuts (?)" data-tip="Plain-English guide to using Claude Turbo inside Claude Desktop, switching modes, and keyboard shortcuts. Shortcut: ?">Guide</button>
@@ -1006,7 +1007,7 @@
 
     <div class="footer-bar">
       <span>🔒 100% local &amp; private — zero prompts, code, or usage metrics ever leave your computer.</span>
-      <span>Shortcuts: <strong>P</strong> Optimize · <strong>A</strong> Bloat Audit · <strong>R</strong> Refresh · <strong>D</strong> Demo · <strong>M</strong> Mini · <strong>T</strong> Theme · <strong>L</strong> Limits · <strong>?</strong> Guide</span>
+      <span>Shortcuts: <strong>P</strong> Optimize · <strong>A</strong> Bloat Audit · <strong>O</strong> Local LLM · <strong>R</strong> Refresh · <strong>D</strong> Demo · <strong>M</strong> Mini · <strong>T</strong> Theme · <strong>L</strong> Limits · <strong>?</strong> Guide</span>
     </div>
   </div>
 
@@ -1128,6 +1129,53 @@
     </div>
   </div>
 
+  <!-- Local / LAN LLM Offload Worker Modal -->
+  <div class="modal-backdrop" id="localLlmModal">
+    <div class="modal" style="max-width: 540px;">
+      <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;margin-bottom:10px;">
+        <h2 style="margin:0;">🖥️ Local / LAN LLM Offload Worker</h2>
+        <span class="badge" id="llmStatusBadge">Not tested</span>
+      </div>
+      <p style="font-size:12px;color:var(--muted);margin-bottom:12px;">
+        Connect Ollama or LM Studio on this PC or another computer on your local network so Claude can offload bulky file summaries, log triage, and boilerplate drafting for <strong>0 Claude tokens</strong> (Secret Guard stays active).
+      </p>
+      <div class="toggle-row" style="margin-bottom:12px;">
+        <div><strong>Enable Local/LAN LLM Offloading</strong><small>Exposes your worker to code-lens <code>local_offload</code></small></div>
+        <label class="switch"><input type="checkbox" id="llmEnabledChk" /><span class="slider"></span></label>
+      </div>
+      <div style="display:flex;gap:6px;margin-bottom:10px;">
+        <button type="button" id="llmPresetOllama" style="font-size:11.5px;">Ollama (:11434)</button>
+        <button type="button" id="llmPresetLmStudio" style="font-size:11.5px;">LM Studio (:1234)</button>
+        <button type="button" id="llmTestBtn" class="accent-soft" style="margin-left:auto;">Test &amp; Fetch Models</button>
+      </div>
+      <div class="field">
+        <label>Server Endpoint URL (localhost or private LAN IP / hostname)</label>
+        <input type="text" id="llmEndpointIn" placeholder="http://127.0.0.1:11434" />
+      </div>
+      <div style="display:grid;grid-template-columns:1.4fr 0.8fr;gap:10px;">
+        <div class="field">
+          <label>Model Name (click Test to auto-list installed models)</label>
+          <input type="text" id="llmModelIn" list="llmModelsDatalist" placeholder="qwen2.5-coder:14b" />
+          <datalist id="llmModelsDatalist"></datalist>
+        </div>
+        <div class="field">
+          <label>Context Window</label>
+          <select id="llmCtxSelect" style="width:100%;background:var(--bg);">
+            <option value="8192">8k tokens</option>
+            <option value="16384">16k tokens</option>
+            <option value="32768">32k tokens</option>
+            <option value="65536">64k tokens</option>
+          </select>
+        </div>
+      </div>
+      <div id="llmProbeBox" style="display:none;margin-bottom:10px;"></div>
+      <div class="modal-actions">
+        <button type="button" id="cancelLlmBtn">Close</button>
+        <button type="button" class="primary" id="saveLlmBtn">Save Worker</button>
+      </div>
+    </div>
+  </div>
+
   <!-- Confirm /clear Safety Modal -->
   <div class="modal-backdrop" id="clearConfirmModal">
     <div class="modal" style="max-width: 440px;">
@@ -1153,7 +1201,7 @@
   </div>
 
   <script>
-    const UI_VERSION = "1.6.2";
+    const UI_VERSION = "1.7.0";
     const CIRC = 2 * Math.PI * 44;
     const IS_MCP_APP = window.parent && window.parent !== window;
     let state = {
@@ -1754,6 +1802,7 @@
       mcp_read_batch: "MCP Batch",
       mcp_find_and_read: "1-Turn Find",
       mcp_query_log: "Log Query",
+      local_llm_offload: "Local LLM",
     };
 
     function renderSavingsMix(savings) {
@@ -1838,6 +1887,8 @@
       document.getElementById("togOrient").checked = cfg.sessionOrient?.enabled !== false;
       document.getElementById("togSecret").checked = cfg.secretGuard?.enabled !== false;
       document.getElementById("togAutoBrowser").checked = cfg.ui?.autoOpenInClaudeBrowser !== false;
+      const llmBtn = document.getElementById("localLlmBtn");
+      if (llmBtn) llmBtn.classList.toggle("active", Boolean(cfg.localLlm?.enabled));
 
       const auto = cfg.autoWorkflows || {};
       document.getElementById("togAuto").checked = auto.enabled !== false;
@@ -2030,7 +2081,7 @@
       const s = state.snapshot;
       if (!s) return;
       const md = [
-        `### ⚡ claude-turbo v1.6 Usage Snapshot`,
+        `### ⚡ claude-turbo v1.7 Usage Snapshot`,
         `- **Mode & Score**: ${s.mode || "balanced"} · **${s.efficiencyScore?.grade || "A"} (${s.efficiencyScore?.score ?? 90}/100)**`,
         `- **Active Context**: ${Math.round(s.activeContext.remainingPercent)}% free (${fmtTok(s.activeContext.remainingTokens)} left${s.activeContext.estTurnsLeft != null ? `, ~${s.activeContext.estTurnsLeft} turns` : ""})`,
         `- **5-Hour Quota**: ${Math.round(s.quotas.fiveHour.remainingPercent)}% left (${s.burnRate?.message || ""})`,
@@ -2415,6 +2466,100 @@
       if ((e.ctrlKey || e.metaKey) && e.key === "Enter") runPromptOptimizer();
     });
 
+    // Local / LAN LLM Offload Worker Modal
+    const localLlmModal = document.getElementById("localLlmModal");
+    function openLocalLlmModal() {
+      const l = state.snapshot?.config?.localLlm || {};
+      document.getElementById("llmEnabledChk").checked = Boolean(l.enabled);
+      document.getElementById("llmEndpointIn").value = l.endpoint || "http://127.0.0.1:11434";
+      document.getElementById("llmModelIn").value = l.model || "qwen2.5-coder:14b";
+      document.getElementById("llmCtxSelect").value = String(l.numCtx || 16384);
+      const badge = document.getElementById("llmStatusBadge");
+      badge.className = l.enabled ? "badge green" : "badge";
+      badge.textContent = l.enabled ? "Enabled" : "Disabled";
+      document.getElementById("llmProbeBox").style.display = "none";
+      localLlmModal.classList.add("open");
+    }
+    async function testLocalLlmConnection() {
+      const endpoint = document.getElementById("llmEndpointIn").value.trim();
+      const badge = document.getElementById("llmStatusBadge");
+      const box = document.getElementById("llmProbeBox");
+      badge.className = "badge cyan";
+      badge.textContent = "Testing…";
+      box.style.display = "block";
+      box.innerHTML = `<div class="opt-tip">Probing ${esc(endpoint)}…</div>`;
+      try {
+        let probe;
+        if (IS_MCP_APP) probe = await mcpCallTool("turbo_test_local_llm", { endpoint });
+        else {
+          const r = await fetch("/api/local-llm/test", {
+            method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ endpoint }),
+          });
+          probe = await r.json();
+        }
+        if (probe.ok) {
+          badge.className = "badge green";
+          badge.textContent = `Online · ${probe.providerDetected} · ${probe.latencyMs}ms`;
+          const dl = document.getElementById("llmModelsDatalist");
+          dl.innerHTML = (probe.models || []).map((m) => `<option value="${esc(m.name)}"></option>`).join("");
+          if (probe.selectedModel && (!document.getElementById("llmModelIn").value.trim() || !(probe.models || []).some((m) => m.name === document.getElementById("llmModelIn").value.trim()))) {
+            document.getElementById("llmModelIn").value = probe.selectedModel;
+          }
+          const listStr = (probe.models || []).length
+            ? probe.models.slice(0, 8).map((m) => `${m.name}${m.sizeGb ? ` (${m.sizeGb}GB)` : ""}`).join(", ")
+            : "Connected, but no models pulled yet (run `ollama pull qwen2.5-coder:14b`).";
+          box.innerHTML = `<div class="opt-tip good"><strong>Connected!</strong> Models: ${esc(listStr)}</div>`;
+        } else {
+          badge.className = "badge amber";
+          badge.textContent = "Offline";
+          box.innerHTML = `<div class="opt-tip warn">${esc(probe.error || "Could not connect.")}</div>`;
+        }
+      } catch (err) {
+        badge.className = "badge red";
+        badge.textContent = "Error";
+        box.innerHTML = `<div class="opt-tip danger">${esc(err.message)}</div>`;
+      }
+    }
+    document.getElementById("localLlmBtn").addEventListener("click", openLocalLlmModal);
+    document.getElementById("cancelLlmBtn").addEventListener("click", () => localLlmModal.classList.remove("open"));
+    document.getElementById("llmTestBtn").addEventListener("click", testLocalLlmConnection);
+    document.getElementById("llmPresetOllama").addEventListener("click", () => {
+      const cur = document.getElementById("llmEndpointIn").value.trim();
+      document.getElementById("llmEndpointIn").value = cur.includes(":1234") ? cur.replace(":1234", ":11434") : cur || "http://127.0.0.1:11434";
+    });
+    document.getElementById("llmPresetLmStudio").addEventListener("click", () => {
+      const cur = document.getElementById("llmEndpointIn").value.trim();
+      document.getElementById("llmEndpointIn").value = cur.includes(":11434") ? cur.replace(":11434", ":1234") : cur || "http://127.0.0.1:1234";
+    });
+    document.getElementById("saveLlmBtn").addEventListener("click", async () => {
+      const payload = {
+        enabled: document.getElementById("llmEnabledChk").checked,
+        endpoint: document.getElementById("llmEndpointIn").value.trim(),
+        model: document.getElementById("llmModelIn").value.trim(),
+        numCtx: Number(document.getElementById("llmCtxSelect").value),
+      };
+      try {
+        let snap;
+        if (IS_MCP_APP) snap = await mcpCallTool("turbo_update_local_llm", payload);
+        else {
+          const r = await fetch("/api/local-llm", {
+            method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(payload),
+          });
+          snap = await r.json();
+          if (!r.ok) throw new Error(snap.error || "Save failed");
+        }
+        localLlmModal.classList.remove("open");
+        showToast(payload.enabled ? "Local LLM worker enabled & saved!" : "Local LLM settings saved");
+        if (!state.demoMode && snap?.activeContext) renderSnapshot(snap);
+        else if (state.demoMode && state.snapshot && snap?.config) {
+          state.snapshot.config = snap.config;
+          renderControls(state.snapshot.config);
+        }
+      } catch (err) {
+        showToast("Error: " + err.message);
+      }
+    });
+
     // Keyboard shortcuts (ignored when typing in inputs)
     document.addEventListener("keydown", (e) => {
       if (e.key === "Escape") {
@@ -2423,6 +2568,7 @@
         auditModal.classList.remove("open");
         guideModal.classList.remove("open");
         optModal.classList.remove("open");
+        localLlmModal.classList.remove("open");
         clearConfirmModal.classList.remove("open");
         return;
       }
@@ -2431,6 +2577,7 @@
       const k = e.key.toLowerCase();
       if (k === "p") { optModal.classList.add("open"); setTimeout(() => optInput.focus(), 50); }
       else if (k === "a") runUiAudit();
+      else if (k === "o") openLocalLlmModal();
       else if (k === "r") { fetchData(); showToast("Refreshed"); }
       else if (k === "d") { state.demoMode = !state.demoMode; fetchData(); }
       else if (k === "m") setCompactMode(!state.compactMode);
@@ -2573,7 +2720,7 @@
         try {
           const initRes = await mcpSendRequest("ui/initialize", {
             protocolVersion: "2026-01-26",
-            appInfo: { name: "claude-turbo", version: "1.6.2" },
+            appInfo: { name: "claude-turbo", version: "1.7.0" },
             appCapabilities: {
               availableDisplayModes: ["inline", "fullscreen", "pip"],
             },

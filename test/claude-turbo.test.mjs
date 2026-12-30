@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import fs from "node:fs";
+import http from "node:http";
 import os from "node:os";
 import path from "node:path";
 import { after, before, describe, test } from "node:test";
@@ -10,6 +11,7 @@ import { buildGitBrief, buildImpactMap, buildRepoMap, extractOutline, findAndRea
 import { PLUGIN_ROOT, readTotals } from "../lib/config.mjs";
 import { ensureDashboardRunning } from "../lib/ensure-dashboard.mjs";
 import { loadGitignoreMatcher } from "../lib/ignore.mjs";
+import { probeLocalLlm, runLocalOffload, validateLocalLlmEndpoint } from "../lib/local-llm.mjs";
 import { querySavedLog, summarizeLogErrors } from "../lib/log-search.mjs";
 import { addProjectNote, formatProjectMemoryLine, readProjectMemory, recordEditedFile, recordVerifiedCommand } from "../lib/project-memory.mjs";
 import { optimizePrompt } from "../lib/prompt-optimizer.mjs";
@@ -289,17 +291,20 @@ describe("MCP server code-lens & MCP App UI", () => {
     );
 
     const tools = lines[1].result.tools;
-    assert.equal(tools.length, 19);
+    assert.equal(tools.length, 22);
     assert.ok(tools.some((t) => t.name === "find_and_read"));
     assert.ok(tools.some((t) => t.name === "impact_map"));
     assert.ok(tools.some((t) => t.name === "read_batch"));
     assert.ok(tools.some((t) => t.name === "git_brief"));
     assert.ok(tools.some((t) => t.name === "query_log"));
+    assert.ok(tools.some((t) => t.name === "local_offload"));
     assert.ok(tools.some((t) => t.name === "turbo_run_doctor"));
     assert.ok(tools.some((t) => t.name === "turbo_set_mode"));
     assert.ok(tools.some((t) => t.name === "turbo_optimize_prompt"));
     assert.ok(tools.some((t) => t.name === "turbo_push_command"));
     assert.ok(tools.some((t) => t.name === "turbo_audit_bloat"));
+    assert.ok(tools.some((t) => t.name === "turbo_test_local_llm"));
+    assert.ok(tools.some((t) => t.name === "turbo_update_local_llm"));
     const showTool = tools.find((t) => t.name === "show_dashboard");
     assert.equal(showTool._meta.ui.resourceUri, "ui://claude-turbo/dashboard");
 
@@ -315,8 +320,9 @@ describe("MCP server code-lens & MCP App UI", () => {
     assert.equal(lines[6].result.structuredContent.isDemo, true);
     assert.equal(lines[7].result.structuredContent.budget.plan, "max20x");
     assert.equal(lines[8].result.structuredContent.config.bashCompression.enabled, false);
-    assert.equal(lines[9].result.prompts.length, 8);
+    assert.equal(lines[9].result.prompts.length, 9);
     assert.ok(lines[9].result.prompts.some((p) => p.name === "claude-turbo-browser"));
+    assert.ok(lines[9].result.prompts.some((p) => p.name === "claude-turbo-offload"));
     assert.match(lines[10].result.messages[0].content.text, /show_dashboard/);
   });
 });
@@ -779,7 +785,7 @@ describe("usage-scanner & Web Dashboard UI server", () => {
       const snapRes = await fetch(`${url}/api/snapshot`);
       const snap = await snapRes.json();
       assert.equal(snap.hasRealData, true);
-      assert.equal(snap.version, "1.6.2");
+      assert.equal(snap.version, "1.7.0");
       assert.equal(snap.mode, "balanced");
       assert.ok(snap.promptCache && typeof snap.promptCache.status === "string");
       assert.ok(snap.plainSummary && typeof snap.plainSummary.text === "string");
@@ -827,12 +833,12 @@ describe("usage-scanner & Web Dashboard UI server", () => {
       // Verify /api/doctor & /api/audit endpoints
       const docRes = await fetch(`${url}/api/doctor`);
       const doc = await docRes.json();
-      assert.equal(doc.version, "1.6.2");
+      assert.equal(doc.version, "1.7.0");
       assert.ok(Array.isArray(doc.checks) && doc.checks.length >= 6);
 
       const auditRes = await fetch(`${url}/api/audit?demo=1`);
       const auditBody = await auditRes.json();
-      assert.equal(auditBody.version, "1.6.2");
+      assert.equal(auditBody.version, "1.7.0");
       assert.ok(auditBody.baselineTokens > 0);
       assert.ok(Array.isArray(auditBody.recommendations) && auditBody.recommendations.length > 0);
 
@@ -1031,7 +1037,7 @@ describe("v1.6.0 features: Bloat Auditor, Prompt-Cache TTL, Saved-Log Query, Ext
     );
 
     const rep = runBloatAudit({ claudeDir: fakeClaude, homeDir: fakeHome, projectDir: projDir, includeDesktop: false });
-    assert.equal(rep.version, "1.6.2");
+    assert.equal(rep.version, "1.7.0");
     assert.ok(rep.baselineTokens > 1500, "should sum bloated CLAUDE.md + MCP servers + skills + agents");
     const lens = rep.mcpServers.find((m) => m.name === "code-lens");
     const jira = rep.mcpServers.find((m) => m.name === "dormant-jira");
@@ -1250,5 +1256,85 @@ describe("v1.6.0 features: Bloat Auditor, Prompt-Cache TTL, Saved-Log Query, Ext
     assert.equal(rOrient.status, 0);
     assert.match(rOrient.stdout, /Cockpit live: http:\/\/127\.0\.0\.1:4319/);
     assert.match(rOrient.stdout, /never an external browser/i);
+  });
+
+  test("v1.7.0 Local/LAN LLM worker: SSRF guard, Ollama & LM Studio probe/offload, Secret Guard & savings tracking", async () => {
+    // 1. SSRF endpoint validation
+    assert.equal(validateLocalLlmEndpoint("http://127.0.0.1:11434").ok, true);
+    assert.equal(validateLocalLlmEndpoint("http://192.168.1.50:11434").ok, true);
+    assert.equal(validateLocalLlmEndpoint("http://my-gpu-pc:11434").ok, true);
+    assert.equal(validateLocalLlmEndpoint("http://my-gpu-pc.local:1234").ok, true);
+    assert.equal(validateLocalLlmEndpoint("https://evil.example.com/v1").ok, false, "must block public internet host by default");
+
+    // 2. Spin up a mock local Ollama HTTP server & verify probe + summarize_files + secret guard + metrics
+    const mockOllama = http.createServer((req, res) => {
+      if (req.url === "/api/tags") {
+        res.writeHead(200, { "Content-Type": "application/json" });
+        res.end(JSON.stringify({ models: [{ name: "qwen2.5-coder:14b", size: 9_000_000_000 }] }));
+        return;
+      }
+      if (req.url === "/api/chat" && req.method === "POST") {
+        let body = "";
+        req.on("data", (c) => (body += c));
+        req.on("end", () => {
+          const parsed = JSON.parse(body);
+          res.writeHead(200, { "Content-Type": "application/json" });
+          res.end(
+            JSON.stringify({
+              model: parsed.model,
+              message: { role: "assistant", content: "Summary: exports greet(name) in L1-L3." },
+              prompt_eval_count: 1800,
+              eval_count: 18,
+            })
+          );
+        });
+        return;
+      }
+      res.writeHead(404);
+      res.end();
+    });
+
+    await new Promise((r) => mockOllama.listen(0, "127.0.0.1", r));
+    const ollamaPort = mockOllama.address().port;
+    const prevState = process.env.CLAUDE_TURBO_STATE_DIR;
+    process.env.CLAUDE_TURBO_STATE_DIR = path.join(tmpRoot, "llm-test-state");
+
+    const sampleFile = path.join(tmpRoot, "big-module.js");
+    fs.writeFileSync(sampleFile, "export function greet(name) { return 'hi ' + name; }\n" + "// filler line\n".repeat(400));
+    const secretFile = path.join(tmpRoot, ".env");
+    fs.writeFileSync(secretFile, "API_KEY=secret123\n");
+
+    try {
+      const probe = await probeLocalLlm({ endpoint: `http://127.0.0.1:${ollamaPort}` });
+      assert.equal(probe.ok, true);
+      assert.equal(probe.providerDetected, "ollama");
+      assert.equal(probe.models[0].name, "qwen2.5-coder:14b");
+
+      // Secret Guard must refuse sending .env to local/LAN LLM
+      const blocked = await runLocalOffload({
+        task: "summarize_files",
+        files: [secretFile],
+        prompt: "summarize",
+        cfgOverride: { enabled: true, endpoint: `http://127.0.0.1:${ollamaPort}`, model: "qwen2.5-coder:14b" },
+      });
+      assert.equal(blocked.ok, false);
+      assert.match(blocked.text, /secret guard/i);
+
+      // Clean file summarize_files succeeds & logs Claude token savings
+      const okRes = await runLocalOffload({
+        task: "summarize_files",
+        files: [sampleFile],
+        prompt: "What does this file export?",
+        cfgOverride: { enabled: true, endpoint: `http://127.0.0.1:${ollamaPort}`, model: "qwen2.5-coder:14b" },
+      });
+      assert.equal(okRes.ok, true);
+      assert.match(okRes.text, /Local LLM \(ollama:qwen2\.5-coder:14b/);
+      assert.ok(okRes.savedClaudeTokens > 1000);
+      assert.ok(readTotals().byKind.local_llm_offload?.savedTokens > 1000);
+    } finally {
+      mockOllama.close();
+      if (prevState === undefined) delete process.env.CLAUDE_TURBO_STATE_DIR;
+      else process.env.CLAUDE_TURBO_STATE_DIR = prevState;
+    }
   });
 });

@@ -68,7 +68,7 @@ async function main() {
       await ensureDashboardRunning({ port: uiPort, waitMs: 1200 }).catch(() => {});
     }
 
-    const lines = [`[claude-turbo v1.6 | ${path.basename(cwd)}]`];
+    const lines = [`[claude-turbo v1.7 | ${path.basename(cwd)}]`];
 
     // Single fast git call for both branch and dirty file count (2x faster SessionStart)
     const gitPorcelain = safeExec("git status -b --porcelain=v1", cwd);
@@ -108,6 +108,11 @@ async function main() {
     lines.push(
       "Tools: code-lens (find_and_read, read_batch, repo_map, file_outline, impact_map, git_brief, query_log) before full Read; delegate broad searches to `scout` (Haiku)."
     );
+    if (cfg.localLlm?.enabled) {
+      lines.push(
+        `Local LLM worker ON (${cfg.localLlm.model} @ ${cfg.localLlm.endpoint}): use code-lens local_offload for bulky file/log summaries & boilerplate drafts (0 Claude tokens).`
+      );
+    }
     if (cfg.ui?.autoOpenInClaudeBrowser !== false) {
       lines.push(
         `Cockpit live: http://127.0.0.1:${uiPort} — if Claude's built-in Browser or Preview pane (preview_start "claude-turbo") is available and not open yet, open it inside Claude once automatically (never an external browser).`

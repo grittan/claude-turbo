@@ -9,9 +9,10 @@ import { runBloatAudit } from "../lib/bloat-auditor.mjs";
 import { compressOutput } from "../lib/cmd-compress.mjs";
 import { buildRepoMap, extractOutline, findAndReadSymbols, formatOutline, readSymbolSlice } from "../lib/code-analyzer.mjs";
 import { PLUGIN_ROOT, estimateTokens, getStateDir, pruneStaleSessions, resetAllMetrics, rotateMetricsIfNeeded } from "../lib/config.mjs";
-import { applyModeAction } from "../lib/dashboard-actions.mjs";
+import { applyModeAction, updateLocalLlmAction } from "../lib/dashboard-actions.mjs";
 import { runDoctorChecks } from "../lib/doctor.mjs";
 import { ensureDashboardRunning } from "../lib/ensure-dashboard.mjs";
+import { getLocalLlmConfig, probeLocalLlm, runLocalOffload } from "../lib/local-llm.mjs";
 import { OPERATING_MODES } from "../lib/modes.mjs";
 import { addProjectNote, readProjectMemory } from "../lib/project-memory.mjs";
 import { optimizePrompt } from "../lib/prompt-optimizer.mjs";
@@ -702,6 +703,57 @@ function cmdRemember(flags = {}) {
   console.log(`✓ Saved cross-session note for ${path.basename(cwd)} (${res.memory.notes.length}/6 stored)`);
 }
 
+async function cmdLlm(flags = {}) {
+  const action = (flags._[0] || "status").toLowerCase();
+  if (action === "config") {
+    const patch = {};
+    if (flags.url) patch.endpoint = flags.url;
+    if (flags.endpoint) patch.endpoint = flags.endpoint;
+    if (flags.model) patch.model = flags.model;
+    if (flags.provider) patch.provider = flags.provider;
+    if (flags.ctx) patch.numCtx = Number(flags.ctx);
+    if (flags.enable) patch.enabled = true;
+    if (flags.disable) patch.enabled = false;
+    const snap = updateLocalLlmAction(patch);
+    const l = snap.config.localLlm;
+    console.log(`✓ Saved Local/LAN LLM config: ${l.enabled ? "ENABLED" : "DISABLED"} | ${l.provider} | ${l.endpoint} | model=${l.model} | ctx=${l.numCtx}`);
+    return;
+  }
+
+  if (action === "ask") {
+    const prompt = flags._.slice(1).join(" ").trim();
+    const files = typeof flags.files === "string" ? flags.files.split(",").map((s) => s.trim()).filter(Boolean) : [];
+    const res = await runLocalOffload({
+      task: files.length > 0 ? "summarize_files" : "ask",
+      prompt,
+      files,
+      model: typeof flags.model === "string" ? flags.model : undefined,
+      force: true,
+    });
+    console.log(res.text);
+    if (!res.ok) process.exit(1);
+    return;
+  }
+
+  // Default: status + live probe
+  const cfg = getLocalLlmConfig();
+  const probe = await probeLocalLlm();
+  if (flags.json) {
+    console.log(JSON.stringify({ config: cfg, probe }, null, 2));
+    return;
+  }
+  console.log(`⚡ claude-turbo Local/LAN LLM Worker\n`);
+  console.log(`  Enabled  : ${cfg.enabled ? "YES" : "NO"}`);
+  console.log(`  Endpoint : ${cfg.endpoint}`);
+  console.log(`  Model    : ${cfg.model} (ctx=${cfg.numCtx})`);
+  if (probe.ok) {
+    console.log(`  Status   : ONLINE (${probe.providerDetected}, ${probe.latencyMs}ms)`);
+    console.log(`  Models   : ${probe.models.length > 0 ? probe.models.map((m) => m.name).join(", ") : "(none pulled yet)"}`);
+  } else {
+    console.log(`  Status   : OFFLINE — ${probe.error}`);
+  }
+}
+
 function cmdClean() {
   const prunedSessions = pruneStaleSessions(7);
   const rotated = rotateMetricsIfNeeded();
@@ -949,6 +1001,7 @@ Usage:
 Commands:
   ui [--port 4319] [--open]       Launch the live Token Usage & Remaining-Quota Web Dashboard
   stats [--json] [--reset]        Print current usage, remaining quota, and tokens saved
+  llm status|config|ask           Configure/test your local or LAN Ollama / LM Studio GPU worker
   audit [--project <dir>] [--json] Audit fixed startup tokens (CLAUDE.md, skills, agents & unused 30d MCPs)
   remember "<note>" [--list]      Save/list cross-session architectural notes for the current repo
   mode [balanced|max-savings|gentle] Switch 1-click token-saving & guardrail preset
@@ -975,6 +1028,7 @@ async function main() {
   if (sub === "install") return cmdInstall(flags);
   if (sub === "uninstall") return cmdUninstall(flags);
   if (sub === "stats") return cmdStats(flags);
+  if (sub === "llm") return await cmdLlm(flags);
   if (sub === "audit") return cmdAudit(flags);
   if (sub === "remember") return cmdRemember(flags);
   if (sub === "mode") return cmdMode(flags);

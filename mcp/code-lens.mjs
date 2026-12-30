@@ -25,10 +25,12 @@ import {
   formatSnapshotTextSummary,
   resetMetricsAction,
   updateBudgetAction,
+  updateLocalLlmAction,
   updateSettingsAction,
 } from "../lib/dashboard-actions.mjs";
 import { runDoctorChecks } from "../lib/doctor.mjs";
 import { ensureDashboardRunning } from "../lib/ensure-dashboard.mjs";
+import { probeLocalLlm, runLocalOffload } from "../lib/local-llm.mjs";
 import { querySavedLog } from "../lib/log-search.mjs";
 import { optimizePrompt } from "../lib/prompt-optimizer.mjs";
 import { pushCommandToClaudeApp } from "../lib/push-to-claude.mjs";
@@ -37,7 +39,7 @@ import { buildDashboardSnapshot } from "../lib/usage-scanner.mjs";
 
 const SERVER_INFO = {
   name: "code-lens",
-  version: "1.6.2",
+  version: "1.7.0",
 };
 
 export const DASHBOARD_UI_URI = "ui://claude-turbo/dashboard";
@@ -189,6 +191,21 @@ const TOOLS = [
     },
   },
   {
+    name: "local_offload",
+    description: "Offload bulky file summaries, saved-log triage, or boilerplate/test drafts to your configured local/LAN Ollama or LM Studio GPU (0 Claude tokens; secret-guarded).",
+    inputSchema: {
+      type: "object",
+      properties: {
+        task: { type: "string", enum: ["summarize_files", "analyze_log", "draft", "ask"], description: "Offload task type." },
+        prompt: { type: "string", description: "Question or drafting instruction." },
+        files: { type: "array", items: { type: "string" }, description: "1-8 file paths for summarize_files." },
+        log_file: { type: "string", description: "Optional cmd-*.log filename for analyze_log." },
+        context: { type: "string", description: "Optional inline text for ask/draft." },
+        model: { type: "string", description: "Optional model override." },
+      },
+    },
+  },
+  {
     name: "show_dashboard",
     title: "Claude Turbo Dashboard",
     description: "Open interactive Claude Turbo Token Usage, Quota Left, Burn Forecast & Controls UI inside Claude.",
@@ -316,6 +333,36 @@ const TOOLS = [
     },
     _meta: { ui: { visibility: ["app"] } },
   },
+  {
+    name: "turbo_test_local_llm",
+    description: "Probe a local/LAN Ollama or LM Studio endpoint and list installed models from UI.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        endpoint: { type: "string" },
+        provider: { type: "string" },
+        allowRemote: { type: "boolean" },
+      },
+    },
+    _meta: { ui: { visibility: ["app"] } },
+  },
+  {
+    name: "turbo_update_local_llm",
+    description: "Save Local/LAN LLM offload worker settings from UI.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        enabled: { type: "boolean" },
+        provider: { type: "string" },
+        endpoint: { type: "string" },
+        model: { type: "string" },
+        numCtx: { type: "number" },
+        timeoutMs: { type: "number" },
+        allowRemote: { type: "boolean" },
+      },
+    },
+    _meta: { ui: { visibility: ["app"] } },
+  },
 ];
 
 function send(msg) {
@@ -348,7 +395,7 @@ function kickOffDashboardAutoStart() {
   }
 }
 
-function handleToolCall(name, args = {}) {
+async function handleToolCall(name, args = {}) {
   try {
     if (name === "show_dashboard") {
       if (!args.demo) kickOffDashboardAutoStart();
@@ -413,6 +460,40 @@ function handleToolCall(name, args = {}) {
         content: [{ type: "text", text: `Startup audit: ~${report.baselineTokens} tokens/turn (Grade ${report.grade}, ${report.counts.unusedMcpServers} unused MCP).` }],
         structuredContent: report,
       };
+    }
+
+    if (name === "turbo_test_local_llm") {
+      const probe = await probeLocalLlm({
+        endpoint: args.endpoint,
+        provider: args.provider,
+        allowRemote: args.allowRemote,
+      });
+      return {
+        isError: !probe.ok,
+        content: [{ type: "text", text: probe.ok ? `Connected (${probe.providerDetected}, ${probe.models.length} models)` : probe.error }],
+        structuredContent: probe,
+      };
+    }
+
+    if (name === "turbo_update_local_llm") {
+      const snap = updateLocalLlmAction(args);
+      return {
+        content: [{ type: "text", text: `Updated Local LLM worker (${snap.config.localLlm?.enabled ? "ON" : "OFF"} -> ${snap.config.localLlm?.endpoint}).` }],
+        structuredContent: snap,
+      };
+    }
+
+    if (name === "local_offload") {
+      const res = await runLocalOffload({
+        task: args.task,
+        prompt: args.prompt,
+        files: args.files,
+        logFile: args.log_file,
+        context: args.context,
+        model: args.model,
+        resolvePathFn: resolveTargetPath,
+      });
+      return { isError: !res.ok, content: [{ type: "text", text: res.text }] };
     }
 
     if (name === "query_log") {
@@ -684,6 +765,14 @@ const PROMPTS = [
       { name: "mini", description: "Optional: 'true' to open compact Mini-HUD mode (?mini=1).", required: false },
     ],
   },
+  {
+    name: "claude-turbo-offload",
+    title: "🖥️ Offload Heavy Read/Draft to Local/LAN LLM",
+    description: "Send bulky file summaries, log analysis, or boilerplate drafting to your local/LAN Ollama or LM Studio machine to save Claude tokens.",
+    arguments: [
+      { name: "task", description: "What you want your local/LAN LLM worker to summarize, analyze, or draft.", required: true },
+    ],
+  },
 ];
 
 function handleGetPrompt(name, args = {}) {
@@ -821,10 +910,25 @@ function handleGetPrompt(name, args = {}) {
       ],
     };
   }
+  if (name === "claude-turbo-offload") {
+    const req = String(args?.task || "Summarize the main files in this project").trim();
+    return {
+      description: "Delegate bulky summarization, log analysis, or boilerplate drafting to the configured local/LAN LLM.",
+      messages: [
+        {
+          role: "user",
+          content: {
+            type: "text",
+            text: `Use code-lens \`local_offload\` to delegate this heavy work to my configured local/LAN LLM (0 Claude tokens), then concisely review and present the result: ${req}`,
+          },
+        },
+      ],
+    };
+  }
   return null;
 }
 
-function handleMessage(msg) {
+async function handleMessage(msg) {
   if (!msg || typeof msg !== "object") return;
   const { id, method, params } = msg;
   if (id === undefined || id === null) return;
@@ -852,7 +956,15 @@ function handleMessage(msg) {
 
   if (method === "ping") return sendResult(id, {});
   if (method === "tools/list") return sendResult(id, { tools: TOOLS });
-  if (method === "tools/call") return sendResult(id, handleToolCall(params?.name, params?.arguments || {}));
+  if (method === "tools/call") {
+    try {
+      const res = await handleToolCall(params?.name, params?.arguments || {});
+      sendResult(id, res);
+    } catch (err) {
+      sendResult(id, { isError: true, content: [{ type: "text", text: `Tool error: ${err.message}` }] });
+    }
+    return;
+  }
   if (method === "resources/list") return sendResult(id, { resources: RESOURCES });
   if (method === "resources/read") {
     const res = handleReadResource(params?.uri);
@@ -872,17 +984,28 @@ const rl = readline.createInterface({
   crlfDelay: Infinity,
 });
 
+let msgQueue = Promise.resolve();
+
 rl.on("line", (line) => {
   const trimmed = line.trim();
   if (!trimmed) return;
+  let parsed;
   try {
-    handleMessage(JSON.parse(trimmed));
+    parsed = JSON.parse(trimmed);
   } catch (err) {
     process.stderr.write(`[code-lens] Invalid JSON-RPC message: ${err.message}\n`);
+    return;
   }
+  msgQueue = msgQueue
+    .then(() => handleMessage(parsed))
+    .catch((err) => {
+      process.stderr.write(`[code-lens] Handler error: ${err.message}\n`);
+    });
 });
 
 rl.on("close", () => {
-  process.exitCode = 0;
-  process.stdout.end();
+  msgQueue.finally(() => {
+    process.exitCode = 0;
+    process.stdout.end();
+  });
 });

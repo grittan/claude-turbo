@@ -8,22 +8,24 @@ Pure Node.js (`>=18`) — works natively on **Windows, macOS, and Linux** with n
 
 ---
 
-## ✨ Everything `claude-turbo` Does (v1.6)
+## ✨ Everything `claude-turbo` Does (v1.7)
 
-### 1. User-Friendly Live Cockpit, 1-Click Push to Claude App, Cache TTL & Bloat Auditor
+### 1. User-Friendly Live Cockpit, Local/LAN LLM Offloading, Built-In Browser & Bloat Auditor
+- **🖥️ Local & LAN LLM Offload Worker — Ollama & LM Studio (`🖥️ Local LLM` / Shortcut `O` / `node cli/turbo.mjs llm`)**: Connect Ollama (`:11434`) or LM Studio (`:1234`) on this PC or a second GPU computer on your LAN so Claude offloads bulky multi-file summaries, log triage, and boilerplate/test drafts via `code-lens` `local_offload` for **0 Claude tokens** (SSRF-safe LAN-only + Secret Guard enforced + live offloaded-token ROI tracking).
 - **Startup Context & Unused MCP Bloat Auditor (`🧹 Audit` / Shortcut `A` / `node cli/turbo.mjs audit`)**: Audits exact fixed tokens eaten on every turn by `CLAUDE.md`, skills, agents, commands, and MCP servers, tallies 30-day MCP calls from local logs to flag `[Unused 30d]` servers, gives ranked non-destructive cleanup recommendations, and copies a tailored `/compact focus` command — 100% offline across Windows, macOS, and Linux.
 - **Live Prompt-Cache TTL Countdown, Cold-Break Cost & Thinking Tokens**: Tracks real `5m` / `1h` ephemeral cache TTLs with a live ticking **`🔥 Cache Warm · 3m 45s left`** countdown in the Dashboard, Mini-HUD, and terminal `statusLine`, tracks 30-day cold-break rewrite costs, and breaks out `thinking_tokens` across windows and expandable session details.
 - **1-Click Push Commands to the Claude App**: Click any command chip (`/clear`, `/compact`, `/plan-first`, `/smart-debug`, `/audit-diff`, `/handoff`, `/turbo-stats`) to bring Claude Desktop to the front and paste it directly into your prompt box (or send via SEP-1865 `ui/message` inside the embedded MCP App), with rich hover descriptions, `Paste Only` / `Auto-Send ↵` toggle, strict 7-command allowlist, and mandatory confirmation before `/clear`.
 - **Single-Row Cockpit, Live Claude Desktop Quota Sync & `~N Turns Left`**: Automatically syncs your real **5-hour & 7-day remaining quotas** directly from Claude Desktop (`plan-usage-history.json`) or Claude Code's `statusLine`, detects **1M extended-context models**, shows **30-Day Subscription Value** (`$X API-equiv · N× plan`) for Pro/Max vs USD caps for API, aligns daily charts to your **local timezone**, and includes **✨ Local Prompt Optimizer (`P`)**, **Quick Guide (`?`)**, and **1-Click Health Check (`Health`)**.
 - **1-Click Operating Modes (`🛡 Balanced` | `⚡ Max Savings` | `🪶 Gentle`)**: Tune all thresholds and guardrails together in one click from the UI, CLI (`node cli/turbo.mjs mode <name>`), or Claude Desktop's **`+`** menu.
 - **Auto-Loads Inside Claude's Built-In Browser on Every Launch**: Whenever Claude Desktop or Claude Code opens, `claude-turbo` silently starts `http://127.0.0.1:4319` in the background, registers `.claude/launch.json` for Claude's built-in Preview pane (`preview_start "claude-turbo"`), and opens inside Claude's built-in Browser automatically (`🌐 Auto-Open in Claude` toggle in Controls, `/turbo-browser`, or `Ctrl+Shift+B` / `Cmd+Shift+B`).
-- **1-Click Launch Inside Claude Desktop's `+` Menu**: Exposes **8 native MCP Prompts** (`🌐 Open Claude Turbo in Claude's Built-in Browser`, `⚡ Open Claude Turbo Dashboard`, `🧹 Audit Startup Context & Unused MCP Bloat`, `⚡ Find & Read Symbol (1-Turn)`, `📊 Quick Token Stats & Quota Left`, `🤖 Run Smart Workflow`, `🔍 Trace Refactor Impact Map`, `🎛️ Switch Mode`) right inside Claude Desktop's `+` button.
+- **1-Click Launch Inside Claude Desktop's `+` Menu**: Exposes **9 native MCP Prompts** (`🌐 Open Claude Turbo in Claude's Built-in Browser`, `⚡ Open Claude Turbo Dashboard`, `🖥️ Offload Heavy Read/Draft to Local/LAN LLM`, `🧹 Audit Startup Context & Unused MCP Bloat`, `⚡ Find & Read Symbol (1-Turn)`, `📊 Quick Token Stats & Quota Left`, `🤖 Run Smart Workflow`, `🔍 Trace Refactor Impact Map`, `🎛️ Switch Mode`) right inside Claude Desktop's `+` button.
 - **Embedded Interactive MCP App (`ui://claude-turbo/dashboard`)**: Renders directly inside Claude Desktop with **Mini HUD** (mode + cache TTL + turns left), **Picture-in-Picture (`PiP`)**, **Fullscreen**, **Clickable Session Row Inspector**, **Models / Projects / Savings ROI tabs**, and **Obsidian Dark / Daylight Light themes** auto-synced with Claude Desktop.
 - **Real-Time SSE Web Dashboard (`http://127.0.0.1:4319`)**: Streams live updates over Server-Sent Events (`/api/stream`) with `mtime`-cached JSONL transcript parsing (10–50× faster, near-0% idle CPU), O(1) `<0.5 ms` `totals.json` telemetry, **Efficiency Score (`A+ · 96/100`)**, **Copy Report**, and keyboard shortcuts (`P`, `A`, `R`, `D`, `M`, `T`, `L`, `1–5`, `?`, `Esc`).
 - **In-Terminal Live Status Bar (`statusLine`)**: Displays active mode icon (`🛡`/`⚡`/`🪶`), model, context bar + tokens left, proactive `⚠ /handoff` alert, 5h/7d quota + reset countdown, live **`🔥` prompt-cache TTL**, lifetime tokens saved, and session cost.
 
-### 2. Fast Local Code-Intelligence & Saved-Log MCP Server (`code-lens`)
-9 ultra-lean, cached, token-budgeted tools (with ~40% leaner per-turn schemas + 9 hidden app-only UI tools adding 0 LLM startup tokens):
+### 2. Fast Local Code-Intelligence, Saved-Log & Local-LLM MCP Server (`code-lens`)
+10 ultra-lean, cached, token-budgeted tools (+ 11 hidden app-only UI tools adding 0 LLM startup tokens):
+- `local_offload` — **0-Claude-token LAN/Local GPU worker**: sends up to 8 bulky files, truncated logs, or boilerplate drafting requests to your local/LAN Ollama or LM Studio machine and returns a tiny brief to Claude (Secret Guard enforced).
 - `find_and_read` — **1-turn compound speed tool**: searches for a symbol/pattern and returns exact matching symbol bodies in **ONE call** instead of 3 turns (`smart_search` → `file_outline` → `read_symbol`).
 - `query_log` — **Searchable compressed-log archive**: surgically queries saved truncated command logs in `~/.claude-turbo/logs/` by deduplicated error summary (`ERROR (×42)`), regex/text search, or tail — keeping raw logs out of context.
 - `read_batch` — Reads up to **8 symbols across multiple files in ONE turn**, slashing repeated-context token burn by up to 75%.
@@ -114,7 +116,7 @@ Run `node cli/turbo.mjs benchmark` on any repo to measure your own savings acros
 ## 🚀 Quick Start
 
 ### Option 1 — One-Click Installer (Recommended)
-Download **`claude-turbo-v1.6.2.zip`** from the [Releases page](https://github.com/grittan/claude-turbo/releases), extract it anywhere you'd like to keep it, and run:
+Download **`claude-turbo-v1.7.0.zip`** from the [Releases page](https://github.com/grittan/claude-turbo/releases), extract it anywhere you'd like to keep it, and run:
 
 - **Windows**: Double-click **`install.bat`** *(checks Node.js 18+, installs globally for Claude Code + Claude Desktop, runs health check, optionally adds Desktop shortcuts, and launches the live dashboard)*.
 - **macOS / Linux**:
@@ -156,6 +158,8 @@ node cli/turbo.mjs ui --open                    # Open live web dashboard (http:
 ### Useful Commands
 ```bash
 node cli/turbo.mjs ui --open          # Open live SSE web dashboard (http://127.0.0.1:4319)
+node cli/turbo.mjs llm status         # Check local/LAN Ollama or LM Studio worker & installed models
+node cli/turbo.mjs llm config --url http://192.168.1.50:11434 --model qwen2.5-coder:14b --enable
 node cli/turbo.mjs stats              # Print usage, Prompt-Cache TTL, burn forecast & tokens saved
 node cli/turbo.mjs audit              # Audit fixed startup tokens & unused 30d MCP servers (read-only)
 node cli/turbo.mjs remember "<note>"  # Save a persistent cross-session note for the current repo
