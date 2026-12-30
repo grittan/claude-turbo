@@ -22,6 +22,12 @@ const PLAN_RX =
 const SWITCH_TASK_RX =
   /\b(new\s+task|unrelated\s+task|switch\s+to\s+(?:a\s+)?different|completely\s+different\s+topic|start\s+something\s+new)\b/i;
 
+const OFFLOAD_SUMMARY_RX =
+  /\b(summarize|summary|overview|walk\s+through|explain\s+(?:all|these|those|the)\s+(?:files?|modules?|codebase|repo|directory|folder)|read\s+(?:all|these|multiple)\s+files?|analyze\s+(?:this|the)\s+(?:log|output|stack\s*trace)|digest\s+(?:these|the))\b/i;
+
+const OFFLOAD_DRAFT_RX =
+  /\b(write|generate|draft|create)\s+(?:unit\s+tests?|boilerplate|docstrings?|jsdoc|types?|interfaces?|commit\s+message|release\s+notes|readme\s+section|mock\s+data|fixtures?)\b/i;
+
 export function analyzePromptForWorkflows(prompt, options = {}) {
   const text = String(prompt || "").trim();
   if (!text || text.startsWith("/")) return [];
@@ -66,6 +72,20 @@ export function analyzePromptForWorkflows(prompt, options = {}) {
           : "Task switch detected";
       hints.push(
         `Auto /handoff (${reason}): Save a compact .claude-turbo-handoff.md checkpoint at the next clean boundary, then ASK THE USER FOR PERMISSION before suggesting or running /clear (never clear without asking first).`
+      );
+    }
+  }
+
+  // 4. Auto-Offload to Local/LAN GPU LLM when enabled & prompt suits bulk summary/log/draft (0 Claude tokens!)
+  const llm = cfg.localLlm || {};
+  if (llm.enabled && llm.autoOffload !== false) {
+    if (OFFLOAD_SUMMARY_RX.test(text)) {
+      hints.push(
+        `Auto-Offload (${llm.model || "local LLM"}): Call mcp__code-lens__local_offload(task="summarize_files" or "analyze_log") FIRST to digest bulky files/logs on the local/LAN GPU at 0 Claude tokens, then synthesize from the compact brief.`
+      );
+    } else if (OFFLOAD_DRAFT_RX.test(text)) {
+      hints.push(
+        `Auto-Offload (${llm.model || "local LLM"}): Consider calling mcp__code-lens__local_offload(task="draft") to generate the first draft on the local/LAN GPU at 0 Claude tokens, then review/refine cleanly.`
       );
     }
   }

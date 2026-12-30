@@ -1388,12 +1388,14 @@ describe("v1.6.0 features: Bloat Auditor, Prompt-Cache TTL, Saved-Log Query, Ext
   });
 
   test("v1.7.0 Local/LAN LLM worker: SSRF guard, Ollama & LM Studio probe/offload, Secret Guard & savings tracking", async () => {
-    // 1. SSRF endpoint validation
+    // 1. SSRF endpoint validation (blocks public internet, cloud metadata 169.254.x.x, and 0.0.0.0)
     assert.equal(validateLocalLlmEndpoint("http://127.0.0.1:11434").ok, true);
     assert.equal(validateLocalLlmEndpoint("http://192.168.1.50:11434").ok, true);
     assert.equal(validateLocalLlmEndpoint("http://my-gpu-pc:11434").ok, true);
     assert.equal(validateLocalLlmEndpoint("http://my-gpu-pc.local:1234").ok, true);
     assert.equal(validateLocalLlmEndpoint("https://evil.example.com/v1").ok, false, "must block public internet host by default");
+    assert.equal(validateLocalLlmEndpoint("http://169.254.169.254/latest/meta-data").ok, false, "must block AWS/cloud metadata link-local IP");
+    assert.equal(validateLocalLlmEndpoint("http://0.0.0.0:11434").ok, false, "must block 0.0.0.0 unspecified address");
 
     // 2. Spin up a mock local Ollama HTTP server & verify probe + summarize_files + secret guard + metrics
     const mockOllama = http.createServer((req, res) => {
@@ -1439,7 +1441,7 @@ describe("v1.6.0 features: Bloat Auditor, Prompt-Cache TTL, Saved-Log Query, Ext
       assert.equal(probe.providerDetected, "ollama");
       assert.equal(probe.models[0].name, "qwen2.5-coder:14b");
 
-      // Secret Guard must refuse sending .env to local/LAN LLM
+      // Secret Guard must refuse sending .env OR prompts containing hardcoded API keys to local/LAN LLM
       const blocked = await runLocalOffload({
         task: "summarize_files",
         files: [secretFile],
@@ -1448,6 +1450,16 @@ describe("v1.6.0 features: Bloat Auditor, Prompt-Cache TTL, Saved-Log Query, Ext
       });
       assert.equal(blocked.ok, false);
       assert.match(blocked.text, /secret guard/i);
+
+      const fakePromptKey = "AKIA" + "IOSFODNN7EXAMPLE";
+      const blockedPrompt = await runLocalOffload({
+        task: "summarize_files",
+        files: [sampleFile],
+        prompt: `Compare against key ${fakePromptKey}`,
+        cfgOverride: { enabled: true, endpoint: `http://127.0.0.1:${ollamaPort}`, model: "qwen2.5-coder:14b" },
+      });
+      assert.equal(blockedPrompt.ok, false, "must block hardcoded API keys even inside summarize_files prompt");
+      assert.match(blockedPrompt.text, /secret guard/i);
 
       // Clean file summarize_files succeeds & logs Claude token savings
       const okRes = await runLocalOffload({
@@ -1503,5 +1515,21 @@ describe("v1.6.0 features: Bloat Auditor, Prompt-Cache TTL, Saved-Log Query, Ext
     assert.equal(cliRes.status, 0, cliRes.stderr);
     assert.equal(fs.existsSync(outScript), true);
     assert.match(fs.readFileSync(outScript, "utf8"), /Claude Turbo - 1-Click Ollama Worker Setup/);
+
+    // Verify v1.8.0 Auto-Offload routing in auto-router.mjs when localLlm.enabled & autoOffload=true
+    const autoState = path.join(tmpRoot, "auto-offload-state");
+    fs.mkdirSync(autoState, { recursive: true });
+    fs.writeFileSync(
+      path.join(autoState, "config.json"),
+      JSON.stringify({ localLlm: { enabled: true, autoOffload: true, model: "qwen2.5-coder:3b" } })
+    );
+    const rAutoOff = spawnSync(process.execPath, [path.join(PLUGIN_ROOT, "hooks", "auto-router.mjs")], {
+      input: JSON.stringify({ prompt: "Please summarize all the files in src/ and write unit tests for them." }),
+      encoding: "utf8",
+      env: { ...process.env, CLAUDE_TURBO_STATE_DIR: autoState },
+    });
+    assert.equal(rAutoOff.status, 0);
+    assert.match(rAutoOff.stdout, /Auto-Offload \(qwen2\.5-coder:3b\)/);
+    assert.match(rAutoOff.stdout, /local_offload/);
   });
 });

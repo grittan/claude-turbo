@@ -256,6 +256,11 @@ function handleRead(toolInput, cwd, sessionId, cfg) {
     savedTokens,
   });
 
+  const autoOffloadTip =
+    cfg.localLlm?.enabled && cfg.localLlm?.autoOffload !== false
+      ? ` Or call local_offload(task="summarize_files", files=[${JSON.stringify(filePath)}]) for a 0-Claude-token summary.`
+      : "";
+
   respond({
     hookEventName: "PreToolUse",
     permissionDecision: "allow",
@@ -267,7 +272,7 @@ function handleRead(toolInput, cwd, sessionId, cfg) {
     },
     additionalContext:
       `[claude-turbo] Auto-outlined large file (${lines.length} lines; Read capped to L1-${previewLimit} to save ~${savedTokens} tokens). ` +
-      `Use code-lens read_symbol or Read(offset, limit) for exact symbols below:\n\n${outlineText}`,
+      `Use code-lens read_symbol or Read(offset, limit) for exact symbols below:${autoOffloadTip}\n\n${outlineText}`,
   });
 }
 

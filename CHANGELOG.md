@@ -11,8 +11,15 @@ All notable changes to **claude-turbo** are documented in this file.
     - **🧾 Analyze Saved Log**: Diagnoses the newest truncated command log in `~/.claude-turbo/logs/` on your local GPU.
     - **✍️ Draft Code / Tests** & **💬 Ask Local LLM**: Drafts unit tests, boilerplate, or answers coding questions for \$0.
     - **1-Click Copy / Send to Claude**: Click **`📋 Copy Result`** or **`📨 Copy Brief for Claude`** (or **`📨 Send Brief to Claude`** via SEP-1865 `ui/message` inside Claude Desktop's MCP App!).
+  - **🤖 Automatic Offloading (`🤖 Auto-Offload` toggle across `auto-router.mjs`, `pre-tool-guard.mjs`, `post-tool-monitor.mjs`)**: When your Local/LAN LLM worker is enabled, automatically directs Claude to call `local_offload` for multi-file summaries, saved truncated command logs, giant >400-line file reads, and boilerplate/test drafting — while keeping architecture decisions and sensitive files safe.
   - **Dedicated `Tokens Saved with Local LLM` KPI Card & Mini-HUD Counter**: Live emerald KPI tile (and Mini-HUD `LLM` counter) showing exact Claude tokens saved, offload call count, and estimated USD saved by your Local/LAN GPU — updates live over SSE and opens the **`🚀 Offload`** workbench on click.
   - Added **`qwen2.5-coder:3b` (~1.9 GB · 4–6 GB VRAM — Ultra Fast)** to the curated coding model picker so 6 GB GPUs (e.g. RTX 2060) run 100% in VRAM at 80+ tok/s.
+
+### Security & Accuracy Hardening
+- **Expanded SSRF & Secret Guard Defenses (`lib/local-llm.mjs`, `lib/secret-guard.mjs`, `ui/server.mjs`)**:
+  - Explicitly blocks cloud metadata link-local IPs (`169.254.0.0/16`), `0.0.0.0/8`, and IPv6 `::` in `validateLocalLlmEndpoint`.
+  - Enforces `scanTextForSecrets` unconditionally across ALL offload payloads (including `summarize_files` prompts and saved `analyze_log` tails) and expands sensitive-file protection to block `.claude/.credentials.json`, `.docker/config.json`, `.config/gh/hosts.yml`, `.git-credentials`, `auth.json`, `token.json`, and `cookies.sqlite`.
+  - Sanitizes `model` query parameters on `/api/local-llm/setup-info` before building `clientConnectCmd`, clamps `files` to max 8 on `/api/local-llm/offload`, fixed live offload duration display (`durationMs`), and records all positive offload savings (`>0` tokens) accurately.
 
 ---
 

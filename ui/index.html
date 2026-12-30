@@ -983,6 +983,10 @@
             <div><strong>🌐 Auto-Open in Claude</strong><small>Load in Claude's browser on start</small></div>
             <label class="switch"><input type="checkbox" id="togAutoBrowser" /><span class="slider"></span></label>
           </div>
+          <div class="toggle-row" data-tip-title="Auto-Offload Heavy Tasks to Local/LAN LLM (v1.8)" data-tip="When your Local/LAN GPU worker is enabled, automatically routes multi-file summaries, saved logs, and boilerplate drafts to your local GPU for 0 Claude tokens (Secret Guard stays active).">
+            <div><strong>🤖 Auto-Offload to LLM</strong><small>Auto-route heavy reads/logs/drafts</small></div>
+            <label class="switch"><input type="checkbox" id="togAutoOffload" /><span class="slider"></span></label>
+          </div>
         </div>
 
         <div class="auto-box">
@@ -1175,9 +1179,13 @@
         <div id="llmInstallProgress" style="display:none;margin-top:8px;"></div>
       </div>
 
-      <div class="toggle-row" style="margin-bottom:10px;">
+      <div class="toggle-row" style="margin-bottom:8px;">
         <div><strong>Enable Local/LAN LLM Offloading</strong><small>Exposes your worker to code-lens <code>local_offload</code></small></div>
         <label class="switch"><input type="checkbox" id="llmEnabledChk" /><span class="slider"></span></label>
+      </div>
+      <div class="toggle-row" style="margin-bottom:10px;">
+        <div><strong>🤖 Auto-Offload Heavy Reads, Logs &amp; Drafts</strong><small>Automatically directs Claude to use this GPU for bulk summaries, saved logs &amp; boilerplate</small></div>
+        <label class="switch"><input type="checkbox" id="llmAutoOffloadChk" /><span class="slider"></span></label>
       </div>
       <div style="display:flex;gap:6px;margin-bottom:9px;">
         <button type="button" id="llmPresetOllama" style="font-size:11.5px;">Ollama (:11434)</button>
@@ -1989,6 +1997,8 @@
       document.getElementById("togOrient").checked = cfg.sessionOrient?.enabled !== false;
       document.getElementById("togSecret").checked = cfg.secretGuard?.enabled !== false;
       document.getElementById("togAutoBrowser").checked = cfg.ui?.autoOpenInClaudeBrowser !== false;
+      const autoOffEl = document.getElementById("togAutoOffload");
+      if (autoOffEl) autoOffEl.checked = Boolean(cfg.localLlm?.enabled) && cfg.localLlm?.autoOffload !== false;
       const llmBtn = document.getElementById("localLlmBtn");
       if (llmBtn) llmBtn.classList.toggle("active", Boolean(cfg.localLlm?.enabled));
 
@@ -2229,6 +2239,15 @@
     document.getElementById("togAutoBrowser").addEventListener("change", (e) =>
       saveToggle({ autoOpenInClaudeBrowser: e.target.checked, autoStartServer: e.target.checked ? true : undefined }, "Built-in browser auto-open updated")
     );
+    document.getElementById("togAutoOffload").addEventListener("change", (e) => {
+      if (e.target.checked && !state.snapshot?.config?.localLlm?.enabled) {
+        e.target.checked = false;
+        showToast("Enable your Local/LAN LLM worker first!");
+        openLocalLlmModal();
+        return;
+      }
+      saveToggle({ autoOffload: e.target.checked }, e.target.checked ? "Auto-Offload to Local LLM enabled!" : "Auto-Offload paused");
+    });
     document.getElementById("togAuto").addEventListener("change", (e) => saveToggle({ autoWorkflows: e.target.checked }));
 
     document.getElementById("chkPlan").addEventListener("change", (e) => saveToggle({ autoPlanFirst: e.target.checked }));
@@ -2591,6 +2610,8 @@
     function openLocalLlmModal() {
       const l = state.snapshot?.config?.localLlm || {};
       document.getElementById("llmEnabledChk").checked = Boolean(l.enabled);
+      const llmAutoChk = document.getElementById("llmAutoOffloadChk");
+      if (llmAutoChk) llmAutoChk.checked = l.autoOffload !== false;
       document.getElementById("llmEndpointIn").value = l.endpoint || "http://127.0.0.1:11434";
       document.getElementById("llmModelIn").value = l.model || "qwen2.5-coder:14b";
       document.getElementById("llmCtxSelect").value = String(l.numCtx || 16384);
@@ -2746,7 +2767,8 @@
         }
         lastOffloadText = res.text || res.error || "";
         if (res.ok) {
-          const sec = res.latencyMs ? `${(res.latencyMs / 1000).toFixed(1)}s` : "done";
+          const durMs = res.durationMs || res.latencyMs;
+          const sec = durMs ? `${(durMs / 1000).toFixed(1)}s` : "done";
           const saved = res.savedClaudeTokens > 0 ? `~${res.savedClaudeTokens.toLocaleString()} Claude tokens saved` : "0 Claude tokens spent";
           badges.innerHTML = [
             `<span class="badge green">✓ Completed in ${esc(sec)}</span>`,
@@ -2917,6 +2939,7 @@
     document.getElementById("saveLlmBtn").addEventListener("click", async () => {
       const payload = {
         enabled: document.getElementById("llmEnabledChk").checked,
+        autoOffload: document.getElementById("llmAutoOffloadChk")?.checked !== false,
         endpoint: document.getElementById("llmEndpointIn").value.trim(),
         model: document.getElementById("llmModelIn").value.trim(),
         numCtx: Number(document.getElementById("llmCtxSelect").value),

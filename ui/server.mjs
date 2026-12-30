@@ -26,6 +26,7 @@ import {
   getCopyableOneLiner,
   getLanHostInfo,
   getLocalOllamaInstallStatus,
+  sanitizeOllamaModel,
   startLocalOllamaInstall,
 } from "../lib/ollama-setup.mjs";
 import { optimizePrompt } from "../lib/prompt-optimizer.mjs";
@@ -260,6 +261,7 @@ export function startDashboardServer(options = {}) {
         const model = url.searchParams.get("model") || "qwen2.5-coder:14b";
         const isDemo = url.searchParams.get("demo") === "1" || url.searchParams.get("demo") === "true";
         try {
+          const safeModel = sanitizeOllamaModel(model);
           const lanInfo = isDemo
             ? {
                 hostname: "my-gpu-pc",
@@ -275,11 +277,11 @@ export function startDashboardServer(options = {}) {
             ok: true,
             recommendedModels: RECOMMENDED_OLLAMA_MODELS,
             lanInfo,
-            clientConnectCmd: `node cli/turbo.mjs llm config --url ${lanInfo.lanUrl} --model ${model} --enable`,
+            clientConnectCmd: `node cli/turbo.mjs llm config --url ${lanInfo.lanUrl} --model ${safeModel} --enable`,
             oneLiners: {
-              windows: getCopyableOneLiner("windows", model),
-              macos: getCopyableOneLiner("macos", model),
-              linux: getCopyableOneLiner("linux", model),
+              windows: getCopyableOneLiner("windows", safeModel),
+              macos: getCopyableOneLiner("macos", safeModel),
+              linux: getCopyableOneLiner("linux", safeModel),
             },
             installJob: getLocalOllamaInstallStatus(),
           });
@@ -358,14 +360,16 @@ export function startDashboardServer(options = {}) {
         const body = await readJsonBody(req);
         const task = String(body.task || "ask");
         const prompt = String(body.prompt || "").trim();
-        const files = Array.isArray(body.files)
+        const files = (Array.isArray(body.files)
           ? body.files.map((s) => String(s || "").trim()).filter(Boolean)
           : typeof body.files === "string"
             ? body.files
                 .split(/[\r\n,]+/)
                 .map((s) => s.trim())
                 .filter(Boolean)
-            : [];
+            : []
+        ).slice(0, 8);
+        const safeModelOpt = body.model ? String(body.model).replace(/[\r\n\0]/g, "").trim().slice(0, 120) : undefined;
         if (!prompt && files.length === 0 && task !== "analyze_log") {
           sendJson(res, 400, { ok: false, error: "Enter a prompt or file path to offload." });
           return;
@@ -388,7 +392,7 @@ export function startDashboardServer(options = {}) {
             prompt,
             files,
             logFile: body.logFile ? String(body.logFile).trim() : undefined,
-            model: body.model ? String(body.model).trim() : undefined,
+            model: safeModelOpt,
           });
           if (result.ok) broadcastSnapshot();
           sendJson(res, 200, result);

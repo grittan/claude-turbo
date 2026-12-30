@@ -137,6 +137,15 @@ async function main() {
           recordVerifiedCommand(payload.cwd || process.cwd(), toolInput.command);
         }
       }
+      if (
+        cfg.localLlm?.enabled &&
+        cfg.localLlm?.autoOffload !== false &&
+        /saved to ~\/\.claude-turbo\/logs\/|query_log\b/i.test(outStr)
+      ) {
+        notes.push(
+          `Auto-Offload (${cfg.localLlm.model || "local LLM"}): Full command log was saved locally — call mcp__code-lens__local_offload(task="analyze_log") to diagnose it on your LAN GPU for 0 Claude tokens.`
+        );
+      }
     }
 
     // 3. Large single tool output warning
