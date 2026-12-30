@@ -37,11 +37,24 @@ if not defined OLLAMA_EXE (
 )
 
 echo.
-echo [2/4] Enabling LAN access (OLLAMA_HOST=0.0.0.0) and LocalSubnet-only Firewall (TCP 11434)...
-powershell -NoProfile -Command "[System.Environment]::SetEnvironmentVariable('OLLAMA_HOST', '0.0.0.0', 'Machine'); [System.Environment]::SetEnvironmentVariable('OLLAMA_HOST', '0.0.0.0', 'User')"
-set "OLLAMA_HOST=0.0.0.0"
-powershell -NoProfile -Command "if (-not (Get-NetFirewallRule -DisplayName 'Claude Turbo Ollama LAN' -ErrorAction SilentlyContinue)) { New-NetFirewallRule -DisplayName 'Claude Turbo Ollama LAN' -Direction Inbound -Protocol TCP -LocalPort 11434 -RemoteAddress LocalSubnet -Action Allow | Out-Null }"
-echo   Firewall rule active for LocalSubnet only (not exposed to the public internet).
+echo [Optional] Where should Ollama store downloaded LLM models?
+echo   Press Enter for default (%USERPROFILE%\.ollama\models), or enter a path (e.g. D:\OllamaModels):
+set "MODELS_DIR="
+set /p "MODELS_DIR=Models folder [default]: "
+if defined MODELS_DIR (
+  set "MODELS_DIR=!MODELS_DIR:"=!"
+  powershell -NoProfile -Command "[System.Environment]::SetEnvironmentVariable('OLLAMA_MODELS', '!MODELS_DIR!', 'Machine'); [System.Environment]::SetEnvironmentVariable('OLLAMA_MODELS', '!MODELS_DIR!', 'User')"
+  set "OLLAMA_MODELS=!MODELS_DIR!"
+  echo   Models will be saved to: !MODELS_DIR!
+)
+
+echo.
+echo [2/4] Enabling LAN access (OLLAMA_HOST=0.0.0.0:11434) and LocalSubnet-only Firewall (TCP 11434)...
+powershell -NoProfile -Command "[System.Environment]::SetEnvironmentVariable('OLLAMA_HOST', '0.0.0.0:11434', 'Machine'); [System.Environment]::SetEnvironmentVariable('OLLAMA_HOST', '0.0.0.0:11434', 'User'); [System.Environment]::SetEnvironmentVariable('OLLAMA_KEEP_ALIVE', '10m', 'Machine'); [System.Environment]::SetEnvironmentVariable('OLLAMA_KEEP_ALIVE', '10m', 'User')"
+set "OLLAMA_HOST=0.0.0.0:11434"
+set "OLLAMA_KEEP_ALIVE=10m"
+powershell -NoProfile -Command "Get-NetFirewallRule -DisplayName 'Claude Turbo Ollama LAN' -ErrorAction SilentlyContinue | Remove-NetFirewallRule -ErrorAction SilentlyContinue; New-NetFirewallRule -DisplayName 'Claude Turbo Ollama LAN' -Direction Inbound -Protocol TCP -LocalPort 11434 -RemoteAddress LocalSubnet -Profile Any -Action Allow | Out-Null"
+echo   Firewall rule active for LocalSubnet only (works on Private or Public Wi-Fi; blocked from internet).
 
 echo.
 echo [3/4] Restarting Ollama service with updated network binding...
@@ -68,9 +81,9 @@ echo.
 echo =====================================================================
 echo   READY! Your Ollama Worker is live for Claude Turbo!
 echo =====================================================================
-powershell -NoProfile -Command "$ip = (Get-NetIPAddress -AddressFamily IPv4 | Where-Object { $_.IPAddress -notlike '127.*' -and $_.IPAddress -notlike '169.254.*' -and $_.PrefixOrigin -ne 'WellKnown' } | Select-Object -First 1 -ExpandProperty IPAddress); Write-Host ('  Hostname URL : http://' + $env:COMPUTERNAME + ':11434'); if ($ip) { Write-Host ('  LAN IP URL   : http://' + $ip + ':11434') }"
+powershell -NoProfile -Command "$ip = (Get-NetIPAddress -AddressFamily IPv4 | Where-Object { $_.IPAddress -notlike '127.*' -and $_.IPAddress -notlike '169.254.*' -and $_.PrefixOrigin -ne 'WellKnown' -and $_.InterfaceAlias -notmatch 'VMware|VMnet|VirtualBox|vEthernet|Hyper-V|WSL|Docker|Bluetooth|Loopback' } | Select-Object -First 1 -ExpandProperty IPAddress); Write-Host ('  Hostname URL : http://' + $env:COMPUTERNAME + ':11434'); if ($ip) { Write-Host ('  LAN IP URL   : http://' + $ip + ':11434'); try { $t = Invoke-RestMethod ('http://' + $ip + ':11434/api/tags') -TimeoutSec 5; Write-Host ('  LAN Self-Test: PASSED (' + $t.models.Count + ' model(s) ready for other PCs!)') } catch { Write-Host '  LAN Self-Test: Check Ollama tray app is running.' } }"
 echo   Model        : %MODEL%
 echo.
-echo Next: In Claude Turbo Dashboard, click 'Local LLM' -^> 'Test & Fetch Models' -^> 'Save Worker'.
+echo Next: On your Claude PC, open Claude Turbo Dashboard -^> 'Local LLM' -^> 'Test & Fetch Models' -^> 'Save Worker'.
 echo.
 pause

@@ -13,7 +13,7 @@ import { applyModeAction, updateLocalLlmAction } from "../lib/dashboard-actions.
 import { runDoctorChecks } from "../lib/doctor.mjs";
 import { ensureDashboardRunning } from "../lib/ensure-dashboard.mjs";
 import { getLocalLlmConfig, probeLocalLlm, runLocalOffload } from "../lib/local-llm.mjs";
-import { generateUnixWorkerSh, generateWindowsWorkerBat } from "../lib/ollama-setup.mjs";
+import { generateLanFirewallBat, generateUnixWorkerSh, generateWindowsWorkerBat, getLanHostInfo } from "../lib/ollama-setup.mjs";
 import { OPERATING_MODES } from "../lib/modes.mjs";
 import { addProjectNote, readProjectMemory } from "../lib/project-memory.mjs";
 import { optimizePrompt } from "../lib/prompt-optimizer.mjs";
@@ -766,6 +766,23 @@ function cmdRemember(flags = {}) {
 
 async function cmdLlm(flags = {}) {
   const action = (flags._[0] || "status").toLowerCase();
+  if (action === "share") {
+    const info = getLanHostInfo(11434);
+    const model = typeof flags.model === "string" ? flags.model : getLocalLlmConfig().model || "qwen2.5-coder:14b";
+    if (flags.out) {
+      const outPath = path.resolve(flags.out);
+      fs.writeFileSync(outPath, generateLanFirewallBat(), "utf8");
+      console.log(`✓ Generated LocalSubnet Firewall + LAN Sharing script -> ${outPath}`);
+    }
+    const probe = await probeLocalLlm({ endpoint: info.lanUrl });
+    console.log(`⚡ Share THIS PC's Local LLM on Your Private LAN\n`);
+    console.log(`  LAN IP URL    : ${info.lanUrl}${info.interfaceName ? ` (${info.interfaceName})` : ""}`);
+    console.log(`  Hostname URL  : ${info.hostUrl}`);
+    console.log(`  LAN Probe     : ${probe.ok ? `ONLINE (${probe.providerDetected}, ${probe.latencyMs}ms)` : `Not reachable yet — ${probe.error}`}`);
+    console.log(`\nOn your OTHER computer, open Claude Turbo -> Local LLM and enter:\n  ${info.lanUrl}\n`);
+    console.log(`Or run on your OTHER computer:\n  node cli/turbo.mjs llm config --url ${info.lanUrl} --model ${model} --enable`);
+    return;
+  }
   if (action === "setup") {
     const model = typeof flags.model === "string" ? flags.model : "qwen2.5-coder:14b";
     const targetOs = (typeof flags.os === "string" ? flags.os : process.platform === "win32" ? "windows" : "unix").toLowerCase();

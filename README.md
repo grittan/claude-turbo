@@ -120,7 +120,7 @@ Run `node cli/turbo.mjs benchmark` on any repo to measure your own savings acros
 ## 🚀 Quick Start
 
 ### Option 1 — One-Click Installer (Recommended)
-Download **`claude-turbo-v1.7.2.zip`** from the [Releases page](https://github.com/grittan/claude-turbo/releases), extract it anywhere, and run:
+Download **`claude-turbo-v1.7.3.zip`** from the [Releases page](https://github.com/grittan/claude-turbo/releases), extract it anywhere, and run:
 
 - **Windows**: Double-click **`install.bat`** *(checks Node.js 18+, **asks where you want to install** — defaults to `%LOCALAPPDATA%\claude-turbo` or press **`B`** to browse for any folder — copies the clean runtime there so you can delete the downloaded zip, installs globally for Claude Code + Claude Desktop, runs health check, optionally adds Desktop shortcuts, and launches the live dashboard)*.
 - **macOS / Linux**:
@@ -166,6 +166,7 @@ node cli/turbo.mjs ui --open                                        # Open live 
 ```bash
 node cli/turbo.mjs ui --open          # Open live SSE web dashboard (http://127.0.0.1:4319)
 node cli/turbo.mjs llm setup          # Generate a 1-click 2nd-PC Ollama worker installer (.bat / .sh)
+node cli/turbo.mjs llm share          # Show this PC's LAN URL & connect command for another computer
 node cli/turbo.mjs llm status         # Check local/LAN Ollama or LM Studio worker & installed models
 node cli/turbo.mjs llm config --url http://192.168.1.50:11434 --model qwen2.5-coder:14b --enable
 node cli/turbo.mjs stats              # Print usage, Prompt-Cache TTL, burn forecast & tokens saved

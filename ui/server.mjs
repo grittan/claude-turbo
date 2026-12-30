@@ -20,9 +20,11 @@ import { runDoctorChecks } from "../lib/doctor.mjs";
 import { probeLocalLlm } from "../lib/local-llm.mjs";
 import {
   RECOMMENDED_OLLAMA_MODELS,
+  generateLanFirewallBat,
   generateUnixWorkerSh,
   generateWindowsWorkerBat,
   getCopyableOneLiner,
+  getLanHostInfo,
   getLocalOllamaInstallStatus,
   startLocalOllamaInstall,
 } from "../lib/ollama-setup.mjs";
@@ -175,7 +177,7 @@ export function startDashboardServer(options = {}) {
         sendJson(res, 200, {
           ok: true,
           service: "claude-turbo-ui",
-          version: "1.7.2",
+          version: "1.7.3",
           port: actualPort,
         });
         return;
@@ -256,10 +258,24 @@ export function startDashboardServer(options = {}) {
 
       if (req.method === "GET" && url.pathname === "/api/local-llm/setup-info") {
         const model = url.searchParams.get("model") || "qwen2.5-coder:14b";
+        const isDemo = url.searchParams.get("demo") === "1" || url.searchParams.get("demo") === "true";
         try {
+          const lanInfo = isDemo
+            ? {
+                hostname: "my-gpu-pc",
+                lanIp: "192.168.1.50",
+                interfaceName: "Ethernet",
+                port: 11434,
+                lanUrl: "http://192.168.1.50:11434",
+                hostUrl: "http://my-gpu-pc:11434",
+                ollamaHostEnv: "0.0.0.0:11434",
+              }
+            : getLanHostInfo(11434);
           sendJson(res, 200, {
             ok: true,
             recommendedModels: RECOMMENDED_OLLAMA_MODELS,
+            lanInfo,
+            clientConnectCmd: `node cli/turbo.mjs llm config --url ${lanInfo.lanUrl} --model ${model} --enable`,
             oneLiners: {
               windows: getCopyableOneLiner("windows", model),
               macos: getCopyableOneLiner("macos", model),
@@ -270,6 +286,17 @@ export function startDashboardServer(options = {}) {
         } catch (err) {
           sendJson(res, 400, { ok: false, error: err.message });
         }
+        return;
+      }
+
+      if (req.method === "GET" && url.pathname === "/api/local-llm/firewall-script") {
+        res.writeHead(200, {
+          ...SECURITY_HEADERS,
+          "Content-Type": "text/plain; charset=utf-8",
+          "Content-Disposition": 'attachment; filename="Enable-Ollama-LAN-Firewall.bat"',
+          "Cache-Control": "no-store",
+        });
+        res.end(generateLanFirewallBat());
         return;
       }
 
@@ -306,6 +333,7 @@ export function startDashboardServer(options = {}) {
         try {
           const resJob = startLocalOllamaInstall({
             model: body.model || "qwen2.5-coder:14b",
+            lanAccess: body.lanAccess !== false,
             dryRun: Boolean(body.dryRun),
           });
           sendJson(res, 200, resJob);

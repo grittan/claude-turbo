@@ -12,7 +12,7 @@ import { PLUGIN_ROOT, readTotals } from "../lib/config.mjs";
 import { ensureDashboardRunning } from "../lib/ensure-dashboard.mjs";
 import { loadGitignoreMatcher } from "../lib/ignore.mjs";
 import { probeLocalLlm, runLocalOffload, validateLocalLlmEndpoint } from "../lib/local-llm.mjs";
-import { generateUnixWorkerSh, generateWindowsWorkerBat, getCopyableOneLiner, sanitizeOllamaModel } from "../lib/ollama-setup.mjs";
+import { generateLanFirewallBat, generateUnixWorkerSh, generateWindowsWorkerBat, getCopyableOneLiner, getLanHostInfo, sanitizeOllamaModel } from "../lib/ollama-setup.mjs";
 import { querySavedLog, summarizeLogErrors } from "../lib/log-search.mjs";
 import { addProjectNote, formatProjectMemoryLine, readProjectMemory, recordEditedFile, recordVerifiedCommand } from "../lib/project-memory.mjs";
 import { optimizePrompt } from "../lib/prompt-optimizer.mjs";
@@ -786,7 +786,7 @@ describe("usage-scanner & Web Dashboard UI server", () => {
       const snapRes = await fetch(`${url}/api/snapshot`);
       const snap = await snapRes.json();
       assert.equal(snap.hasRealData, true);
-      assert.equal(snap.version, "1.7.2");
+      assert.equal(snap.version, "1.7.3");
       assert.equal(snap.mode, "balanced");
       assert.ok(snap.promptCache && typeof snap.promptCache.status === "string");
       assert.ok(snap.plainSummary && typeof snap.plainSummary.text === "string");
@@ -834,12 +834,12 @@ describe("usage-scanner & Web Dashboard UI server", () => {
       // Verify /api/doctor & /api/audit endpoints
       const docRes = await fetch(`${url}/api/doctor`);
       const doc = await docRes.json();
-      assert.equal(doc.version, "1.7.2");
+      assert.equal(doc.version, "1.7.3");
       assert.ok(Array.isArray(doc.checks) && doc.checks.length >= 6);
 
       const auditRes = await fetch(`${url}/api/audit?demo=1`);
       const auditBody = await auditRes.json();
-      assert.equal(auditBody.version, "1.7.2");
+      assert.equal(auditBody.version, "1.7.3");
       assert.ok(auditBody.baselineTokens > 0);
       assert.ok(Array.isArray(auditBody.recommendations) && auditBody.recommendations.length > 0);
 
@@ -918,12 +918,18 @@ describe("usage-scanner & Web Dashboard UI server", () => {
       assert.ok(demo.burnRate && demo.topProjects.length > 0 && demo.insights.length > 0);
 
       // Verify v1.7.1 1-Click Ollama Worker Setup HTTP endpoints + CSRF guard
-      const setupInfoRes = await fetch(`${url}/api/local-llm/setup-info?model=qwen2.5-coder:14b`);
+      const setupInfoRes = await fetch(`${url}/api/local-llm/setup-info?model=qwen2.5-coder:14b&demo=1`);
       assert.equal(setupInfoRes.status, 200);
       const setupInfo = await setupInfoRes.json();
       assert.equal(setupInfo.ok, true);
       assert.ok(setupInfo.recommendedModels.length >= 4);
+      assert.equal(setupInfo.lanInfo.lanUrl, "http://192.168.1.50:11434", "demo setup-info must never expose real LAN IP");
       assert.match(setupInfo.oneLiners.windows, /OLLAMA_HOST/);
+
+      const fwRes = await fetch(`${url}/api/local-llm/firewall-script`);
+      assert.equal(fwRes.status, 200);
+      assert.match(fwRes.headers.get("content-disposition") || "", /Enable-Ollama-LAN-Firewall\.bat/);
+      assert.match(await fwRes.text(), /LocalSubnet/);
 
       const winBatRes = await fetch(`${url}/api/local-llm/setup-script?os=windows&model=qwen2.5-coder:7b&lan=1`);
       assert.equal(winBatRes.status, 200);
@@ -1134,7 +1140,7 @@ describe("v1.6.0 features: Bloat Auditor, Prompt-Cache TTL, Saved-Log Query, Ext
     );
 
     const rep = runBloatAudit({ claudeDir: fakeClaude, homeDir: fakeHome, projectDir: projDir, includeDesktop: false });
-    assert.equal(rep.version, "1.7.2");
+    assert.equal(rep.version, "1.7.3");
     assert.ok(rep.baselineTokens > 1500, "should sum bloated CLAUDE.md + MCP servers + skills + agents");
     const lens = rep.mcpServers.find((m) => m.name === "code-lens");
     const jira = rep.mcpServers.find((m) => m.name === "dormant-jira");
@@ -1443,8 +1449,17 @@ describe("v1.6.0 features: Bloat Auditor, Prompt-Cache TTL, Saved-Log Query, Ext
 
     const bat = generateWindowsWorkerBat({ model: "qwen2.5-coder:32b", lanAccess: true });
     assert.match(bat, /LocalSubnet/);
+    assert.match(bat, /VMware/);
     assert.match(bat, /pull qwen2\.5-coder:32b/);
     assert.match(bat, /winget install --id Ollama\.Ollama/);
+
+    const fwBat = generateLanFirewallBat();
+    assert.match(fwBat, /OLLAMA_HOST.*0\.0\.0\.0:11434/);
+    assert.match(fwBat, /RemoteAddress LocalSubnet/);
+
+    const lanInfo = getLanHostInfo(11434);
+    assert.equal(lanInfo.port, 11434);
+    assert.match(lanInfo.lanUrl, /^http:\/\/.+:11434$/);
 
     const sh = generateUnixWorkerSh({ model: "qwen3:8b", lanAccess: true });
     assert.match(sh, /OLLAMA_HOST=0\.0\.0\.0/);

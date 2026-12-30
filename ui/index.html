@@ -1152,10 +1152,17 @@
           </select>
         </div>
         <div style="display:flex;flex-wrap:wrap;gap:6px;">
-          <button type="button" id="llmInstallLocalBtn" class="primary" style="font-size:11.5px;padding:5px 10px;" data-tip-title="1-Click Install Ollama on THIS PC" data-tip="Automatically installs Ollama on this computer, starts the server on 127.0.0.1:11434, pulls the selected coding model, and enables offloading in Claude Turbo.">⚡ Auto-Install on This PC</button>
+          <button type="button" id="llmInstallLocalBtn" class="primary" style="font-size:11.5px;padding:5px 10px;" data-tip-title="1-Click Install Ollama on THIS PC" data-tip="Automatically installs Ollama on this computer, starts the server on port 11434 (with optional LAN sharing), pulls the selected coding model, and enables offloading in Claude Turbo.">⚡ Auto-Install on This PC</button>
           <button type="button" id="llmDownloadWinBtn" class="accent-soft" style="font-size:11.5px;padding:5px 10px;" data-tip-title="Download 1-Click Windows 2nd-PC Installer" data-tip="Downloads Setup-Ollama-Worker.bat — double-click it on your 2nd Windows PC to install Ollama, set OLLAMA_HOST=0.0.0.0, allow LocalSubnet firewall port 11434, and pull the model automatically.">⬇ 2nd-PC Setup (.bat)</button>
           <button type="button" id="llmDownloadUnixBtn" style="font-size:11.5px;padding:5px 10px;" data-tip-title="Download 1-Click macOS / Linux 2nd-PC Installer" data-tip="Downloads setup-ollama-worker.sh for a 2nd Mac or Linux machine (installs Ollama, enables LAN sharing, and pulls the model).">⬇ Mac/Linux (.sh)</button>
           <button type="button" id="llmCopyCmdBtn" style="font-size:11.5px;padding:5px 10px;" data-tip-title="Copy 1-Line Setup Command" data-tip="Copies a ready-to-paste 1-line command to set up Ollama with LAN sharing on another Windows PC.">📋 Copy Cmd</button>
+        </div>
+        <div style="display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:6px;margin-top:8px;padding-top:7px;border-top:1px solid var(--border);font-size:11.5px;">
+          <span style="color:var(--muted);">📡 Share THIS PC to another PC: <strong id="llmThisPcUrl" style="color:#34d399;font-family:var(--mono);">detecting…</strong></span>
+          <div style="display:flex;gap:5px;flex-wrap:wrap;">
+            <button type="button" id="llmCopyLanUrlBtn" style="font-size:11px;padding:3px 7px;" data-tip-title="Copy This PC's LAN URL" data-tip="Paste this URL into Claude Turbo's Local LLM Endpoint field on your other computer so Claude there uses this PC's GPU.">Copy URL</button>
+            <button type="button" id="llmDownloadFwBtn" style="font-size:11px;padding:3px 7px;" data-tip-title="Enable Windows LAN Firewall (LocalSubnet Only)" data-tip="Downloads Enable-Ollama-LAN-Firewall.bat — double-click once to allow other devices on your home/office Wi-Fi or LAN to reach this PC on port 11434 (blocked from the public internet).">🛡 LAN Firewall (.bat)</button>
+          </div>
         </div>
         <div id="llmInstallProgress" style="display:none;margin-top:8px;"></div>
       </div>
@@ -1222,7 +1229,7 @@
   </div>
 
   <script>
-    const UI_VERSION = "1.7.2";
+    const UI_VERSION = "1.7.3";
     const CIRC = 2 * Math.PI * 44;
     const IS_MCP_APP = window.parent && window.parent !== window;
     let state = {
@@ -2489,6 +2496,24 @@
 
     // Local / LAN LLM Offload Worker Modal
     const localLlmModal = document.getElementById("localLlmModal");
+    let detectedLanUrl = "";
+    async function refreshThisPcLanInfo() {
+      const urlEl = document.getElementById("llmThisPcUrl");
+      if (!urlEl) return;
+      if (state.demoMode || IS_MCP_APP) {
+        detectedLanUrl = "http://192.168.1.50:11434";
+        urlEl.textContent = detectedLanUrl;
+        return;
+      }
+      try {
+        const r = await fetch(`/api/local-llm/setup-info?model=${encodeURIComponent(getSelectedSetupModel())}`);
+        const info = await r.json();
+        detectedLanUrl = info?.lanInfo?.lanUrl || "http://127.0.0.1:11434";
+        urlEl.textContent = detectedLanUrl;
+      } catch {
+        urlEl.textContent = "http://127.0.0.1:11434";
+      }
+    }
     function openLocalLlmModal() {
       const l = state.snapshot?.config?.localLlm || {};
       document.getElementById("llmEnabledChk").checked = Boolean(l.enabled);
@@ -2500,6 +2525,7 @@
       badge.textContent = l.enabled ? "Enabled" : "Disabled";
       document.getElementById("llmProbeBox").style.display = "none";
       localLlmModal.classList.add("open");
+      refreshThisPcLanInfo();
     }
     async function testLocalLlmConnection() {
       const endpoint = document.getElementById("llmEndpointIn").value.trim();
@@ -2616,6 +2642,15 @@
       const m = encodeURIComponent(getSelectedSetupModel());
       window.location.href = `/api/local-llm/setup-script?os=unix&model=${m}&lan=1`;
       showToast("Downloaded setup-ollama-worker.sh — run it on your 2nd Mac/Linux PC!");
+    });
+    document.getElementById("llmCopyLanUrlBtn").addEventListener("click", async () => {
+      const u = detectedLanUrl || document.getElementById("llmThisPcUrl")?.textContent || "http://127.0.0.1:11434";
+      const ok = await copyText(u);
+      showToast(ok ? `Copied ${u} — paste into Claude Turbo on your other PC!` : "Copy blocked in sandbox");
+    });
+    document.getElementById("llmDownloadFwBtn").addEventListener("click", () => {
+      window.location.href = "/api/local-llm/firewall-script";
+      showToast("Downloaded Enable-Ollama-LAN-Firewall.bat — double-click once to allow LAN access!");
     });
     document.getElementById("llmCopyCmdBtn").addEventListener("click", async () => {
       const model = getSelectedSetupModel();
@@ -2829,7 +2864,7 @@
         try {
           const initRes = await mcpSendRequest("ui/initialize", {
             protocolVersion: "2026-01-26",
-            appInfo: { name: "claude-turbo", version: "1.7.2" },
+            appInfo: { name: "claude-turbo", version: "1.7.3" },
             appCapabilities: {
               availableDisplayModes: ["inline", "fullscreen", "pip"],
             },

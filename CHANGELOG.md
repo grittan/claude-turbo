@@ -2,6 +2,19 @@
 
 All notable changes to **claude-turbo** are documented in this file.
 
+## [1.7.3] — 2026-12-30
+
+### Added & Improved
+- **Cross-PC LAN LLM Sharing & Hardened 2nd-PC Worker Installer (`lib/ollama-setup.mjs`, `scripts/setup-ollama-worker.bat`, `ui/index.html`, `ui/server.mjs`, `cli/turbo.mjs llm share`)**:
+  - **Smart Real-LAN IP Detection (`getLanHostInfo`)**: Auto-detects the host PC's physical Wi-Fi / Ethernet LAN IP while filtering out virtual adapters (`VMware`, `VMnet`, `VirtualBox`, `vEthernet`, `Hyper-V`, `WSL`, `Docker`, `Bluetooth`), and displays a **`📡 Share THIS PC to another PC`** bar with **Copy URL** and **`🛡 LAN Firewall (.bat)`** inside the **`🖥️ Local LLM`** modal (sanitized to `192.168.1.50` in Demo Preview).
+  - **Bulletproof 2nd-PC Windows Setup (`Setup-Ollama-Worker.bat`)**:
+    - Prompts for an optional custom **`OLLAMA_MODELS`** storage folder (so users can save large models on `D:` instead of filling `C:`).
+    - Sets `OLLAMA_HOST=0.0.0.0:11434` and `OLLAMA_KEEP_ALIVE=10m`, creates a **LocalSubnet-only** inbound Windows Firewall rule (`-RemoteAddress LocalSubnet -Profile Any` — works reliably even if Windows labeled Wi-Fi as Public while staying 100% blocked from the internet).
+    - Runs an automatic **live LAN self-test** (`http://<LAN-IP>:11434/api/tags`) at the end of setup to confirm other computers on your LAN can reach it immediately.
+  - **New CLI Command**: `node cli/turbo.mjs llm share [--out Enable-Ollama-LAN-Firewall.bat]` prints your LAN URL, probes live LAN reachability, and prints the exact 1-line connect command for your other computer.
+
+---
+
 ## [1.7.2] — 2026-12-30
 
 ### Added
