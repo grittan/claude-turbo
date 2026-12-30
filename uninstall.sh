@@ -13,3 +13,5 @@ if [[ ! "$CONFIRM" =~ ^[Yy]$ ]]; then
 fi
 
 node "${SCRIPT_DIR}/cli/turbo.mjs" uninstall --global
+echo ""
+echo "Note: You can also delete ${SCRIPT_DIR} if you no longer need the program files."

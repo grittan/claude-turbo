@@ -2,6 +2,17 @@
 
 All notable changes to **claude-turbo** are documented in this file.
 
+## [1.7.2] — 2026-12-30
+
+### Added
+- **Universal Interactive Install-Location Picker (`install.bat`, `install.sh`, `cli/turbo.mjs install --install-dir <path>`)**:
+  - **Asks every user where they want to put `claude-turbo`** with clean, universal OS-native defaults (zero hardcoded paths, no admin rights required):
+    - **Windows (`install.bat`)**: Defaults to `%LOCALAPPDATA%\claude-turbo` — press **Enter** for default, type **`B`** to open a native Windows **Folder Picker** dialog, type **`.`** to install in place, or enter any custom folder (e.g. `D:\Apps\claude-turbo`). Copies clean runtime files there (excluding `.git`/`dist`), wires all Claude hooks/MCP/`launch.json` paths + Desktop shortcuts to the chosen folder, so deleting the downloaded zip/extract folder later won't break anything.
+    - **macOS / Linux (`install.sh`)**: Defaults to `~/.local/share/claude-turbo` — press **Enter** for default, type **`.`** to install in place, or type any custom path (`~` expanded automatically).
+    - **CLI (`--install-dir <dir>`)**: Supports scripted/custom installation locations via `node cli/turbo.mjs install --global --install-dir <path>` with safety guards blocking filesystem roots and recursive self-subdirectories.
+
+---
+
 ## [1.7.1] — 2026-12-30
 
 ### Added

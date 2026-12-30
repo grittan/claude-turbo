@@ -74,6 +74,44 @@ function copyDirRecursive(src, dest, dryRun) {
   }
 }
 
+const RUNTIME_EXCLUDE_DIRS = new Set([".git", "dist", "node_modules", ".vscode", ".idea"]);
+const RUNTIME_EXCLUDE_FILES = /(?:\.zip|\.tgz|\.log|\.bak-.*|^\.claude-turbo-handoff\.md|^Thumbs\.db|^\.DS_Store)$/i;
+
+function expandUserPath(rawPath) {
+  const s = String(rawPath || "").trim().replace(/^["']|["']$/g, "");
+  if (!s) return "";
+  if (s === "~") return os.homedir();
+  if (s.startsWith("~/") || s.startsWith("~\\")) {
+    return path.join(os.homedir(), s.slice(2));
+  }
+  return s;
+}
+
+function sameDirPath(a, b) {
+  const ra = path.resolve(a);
+  const rb = path.resolve(b);
+  return process.platform === "win32" ? ra.toLowerCase() === rb.toLowerCase() : ra === rb;
+}
+
+function isChildDirPath(parentDir, candidateDir) {
+  const rel = path.relative(path.resolve(parentDir), path.resolve(candidateDir));
+  return Boolean(rel) && !rel.startsWith("..") && !path.isAbsolute(rel);
+}
+
+function copyRuntimeTree(srcDir, destDir, dryRun) {
+  if (dryRun) return;
+  fs.mkdirSync(destDir, { recursive: true });
+  for (const ent of fs.readdirSync(srcDir, { withFileTypes: true })) {
+    if (ent.isDirectory()) {
+      if (RUNTIME_EXCLUDE_DIRS.has(ent.name)) continue;
+      copyRuntimeTree(path.join(srcDir, ent.name), path.join(destDir, ent.name), dryRun);
+    } else if (ent.isFile()) {
+      if (RUNTIME_EXCLUDE_FILES.test(ent.name)) continue;
+      fs.copyFileSync(path.join(srcDir, ent.name), path.join(destDir, ent.name));
+    }
+  }
+}
+
 function isTurboHookEntry(entry) {
   const list = entry?.hooks || [];
   return list.some(
@@ -88,8 +126,8 @@ function isTurboHookEntry(entry) {
   );
 }
 
-function buildResolvedHooks() {
-  const root = normSlash(PLUGIN_ROOT);
+function buildResolvedHooks(installRoot = PLUGIN_ROOT) {
+  const root = normSlash(installRoot);
   return {
     SessionStart: [
       {
@@ -243,8 +281,30 @@ function cmdInstall(flags) {
   const targets = resolveInstallTargets(flags);
   const actions = [];
 
+  // Optional custom --install-dir <path>: copy clean runtime files to user's chosen location
+  // and point all Claude hooks, statusLine, MCP servers & launch.json there (universal & portable).
+  let effectiveRoot = PLUGIN_ROOT;
+  if (flags["install-dir"] && typeof flags["install-dir"] === "string") {
+    const expanded = expandUserPath(flags["install-dir"]);
+    if (!expanded) {
+      throw new Error("--install-dir requires a valid folder path.");
+    }
+    const destDir = path.resolve(expanded);
+    if (path.parse(destDir).root === destDir) {
+      throw new Error(`Refusing to install directly into filesystem root "${destDir}". Choose a subfolder like "${path.join(destDir, "claude-turbo")}".`);
+    }
+    if (!sameDirPath(destDir, PLUGIN_ROOT)) {
+      if (isChildDirPath(PLUGIN_ROOT, destDir)) {
+        throw new Error(`Install folder "${destDir}" cannot be inside the source folder "${PLUGIN_ROOT}".`);
+      }
+      copyRuntimeTree(PLUGIN_ROOT, destDir, dryRun);
+      effectiveRoot = destDir;
+      actions.push(`Installed claude-turbo runtime -> ${destDir}`);
+    }
+  }
+
   console.log(`⚡ claude-turbo install (${targets.mode}${dryRun ? " — DRY RUN" : ""})`);
-  console.log(`   Plugin root : ${PLUGIN_ROOT}`);
+  console.log(`   Install dir : ${effectiveRoot}`);
   console.log(`   Target dir  : ${targets.claudeDir}\n`);
 
   // 1. Merge settings.json (permissions.deny + hooks + statusLine)
@@ -266,7 +326,7 @@ function cmdInstall(flags) {
   settings.permissions.deny = Array.from(new Set([...existingDeny, ...denyRules]));
 
   settings.hooks = settings.hooks || {};
-  const resolvedHooks = buildResolvedHooks();
+  const resolvedHooks = buildResolvedHooks(effectiveRoot);
   for (const [eventName, entries] of Object.entries(resolvedHooks)) {
     const prev = Array.isArray(settings.hooks[eventName]) ? settings.hooks[eventName] : [];
     const cleaned = prev.filter((e) => !isTurboHookEntry(e));
@@ -276,7 +336,7 @@ function cmdInstall(flags) {
   if (!flags["no-statusline"]) {
     settings.statusLine = {
       type: "command",
-      command: `node "${normSlash(PLUGIN_ROOT)}/hooks/statusline.mjs"`,
+      command: `node "${normSlash(effectiveRoot)}/hooks/statusline.mjs"`,
     };
   }
 
@@ -307,7 +367,7 @@ function cmdInstall(flags) {
     mcpCfg.mcpServers["code-lens"] = {
       type: "stdio",
       command: "node",
-      args: [normSlash(path.join(PLUGIN_ROOT, "mcp", "code-lens.mjs"))],
+      args: [normSlash(path.join(effectiveRoot, "mcp", "code-lens.mjs"))],
     };
     const bakMcp = backupFile(targets.mcpPath, dryRun);
     writeJsonFile(targets.mcpPath, mcpCfg, dryRun);
@@ -319,7 +379,7 @@ function cmdInstall(flags) {
         desktopCfg.mcpServers = desktopCfg.mcpServers || {};
         desktopCfg.mcpServers["code-lens"] = {
           command: process.execPath,
-          args: [path.join(PLUGIN_ROOT, "mcp", "code-lens.mjs")],
+          args: [path.join(effectiveRoot, "mcp", "code-lens.mjs")],
         };
         const bakDesk = backupFile(deskPath, dryRun);
         writeJsonFile(deskPath, desktopCfg, dryRun);
@@ -346,7 +406,7 @@ function cmdInstall(flags) {
   // 5. Register Claude Desktop Built-In Preview/Browser launch config (.claude/launch.json)
   if (!flags["no-launch"]) {
     const launchTargets = [targets.launchPath, ...(targets.extraLaunchPaths || [])].filter(Boolean);
-    const cliAbs = normSlash(path.join(PLUGIN_ROOT, "cli", "turbo.mjs"));
+    const cliAbs = normSlash(path.join(effectiveRoot, "cli", "turbo.mjs"));
     const turboLaunchEntry = {
       name: "claude-turbo",
       runtimeExecutable: "node",
@@ -366,7 +426,7 @@ function cmdInstall(flags) {
 
   for (const a of actions) console.log(`  ✓ ${a}`);
   console.log(`\n${dryRun ? "Dry run complete (no files changed)." : "Installation complete!"}`);
-  console.log(`Launch live usage UI anytime: node "${path.join(PLUGIN_ROOT, "cli", "turbo.mjs")}" ui --open`);
+  console.log(`Launch live usage UI anytime: node "${path.join(effectiveRoot, "cli", "turbo.mjs")}" ui --open`);
 }
 
 function cmdUninstall(flags) {
@@ -1021,7 +1081,7 @@ Commands:
   mode [balanced|max-savings|gentle] Switch 1-click token-saving & guardrail preset
   optimize "<prompt>" [--json]    Analyze & trim a draft prompt locally + check for secret leaks
   init-project [dir] [--force]    Generate a lean, cache-friendly CLAUDE.md for any repo
-  install [--global]              Install hooks, code-lens MCP, subagents, skills, statusLine & CLAUDE.md
+  install [--global] [--install-dir <dir>]  Install hooks, code-lens MCP, subagents, skills, statusLine & CLAUDE.md
   install --project <dir>         Install into a single project instead of ~/.claude
           [--dry-run]             Preview install/uninstall without writing files
   uninstall [--global|--project]  Cleanly remove only claude-turbo entries

@@ -27,8 +27,52 @@ if !NODE_MAJOR! LSS 18 (
   exit /b 1
 )
 
-echo [1/3] Running Claude Turbo global installation...
-node "%~dp0cli\turbo.mjs" install --global
+set "SRC_DIR=%~dp0"
+if "!SRC_DIR:~-1!"=="\" set "SRC_DIR=!SRC_DIR:~0,-1!"
+set "DEFAULT_DIR=%LOCALAPPDATA%\claude-turbo"
+
+:CHOOSE_DIR
+echo [1/4] Where would you like to install Claude Turbo?
+echo.
+echo   Default : !DEFAULT_DIR!
+echo   Options :
+echo     - Press Enter to use the default folder above ^(recommended^)
+echo     - Type B to open a folder picker window
+echo     - Type . to keep it right here ^(!SRC_DIR!^)
+echo     - Or paste/type any custom folder path ^(e.g. D:\Apps\claude-turbo^)
+echo.
+set "USER_CHOICE="
+set /p "USER_CHOICE=Install folder [!DEFAULT_DIR!]: "
+
+if "!USER_CHOICE!"=="" (
+  set "INSTALL_DIR=!DEFAULT_DIR!"
+) else if /I "!USER_CHOICE!"=="B" (
+  set "PICKED_DIR="
+  for /f "usebackq delims=" %%I in (`powershell -NoProfile -STA -Command "Add-Type -AssemblyName System.Windows.Forms; $f = New-Object System.Windows.Forms.FolderBrowserDialog; $f.Description = 'Choose where to install Claude Turbo'; $f.ShowNewFolderButton = $true; if ($f.ShowDialog() -eq [System.Windows.Forms.DialogResult]::OK) { Write-Output $f.SelectedPath }"`) do set "PICKED_DIR=%%I"
+  if "!PICKED_DIR!"=="" (
+    echo   Folder picker cancelled.
+    echo.
+    goto CHOOSE_DIR
+  )
+  for %%F in ("!PICKED_DIR!") do set "PICKED_LEAF=%%~nxF"
+  if /I "!PICKED_LEAF!"=="claude-turbo" (
+    set "INSTALL_DIR=!PICKED_DIR!"
+  ) else (
+    set "INSTALL_DIR=!PICKED_DIR!\claude-turbo"
+  )
+) else if "!USER_CHOICE!"=="." (
+  set "INSTALL_DIR=!SRC_DIR!"
+) else (
+  set "INSTALL_DIR=!USER_CHOICE:"=!"
+)
+
+if "!INSTALL_DIR:~-1!"=="\" (
+  if not "!INSTALL_DIR:~3!"=="" set "INSTALL_DIR=!INSTALL_DIR:~0,-1!"
+)
+
+echo.
+echo [2/4] Installing Claude Turbo to: !INSTALL_DIR!
+node "!SRC_DIR!\cli\turbo.mjs" install --global --install-dir "!INSTALL_DIR!"
 if errorlevel 1 (
   echo.
   echo [ERROR] Installation failed. See message above.
@@ -37,29 +81,33 @@ if errorlevel 1 (
 )
 
 echo.
-echo [2/3] Running health check ^(doctor^)...
-node "%~dp0cli\turbo.mjs" doctor
+echo [3/4] Running health check ^(doctor^)...
+node "!INSTALL_DIR!\cli\turbo.mjs" doctor
 if errorlevel 1 (
   echo.
   echo [WARNING] Some health checks reported issues. See output above.
 )
 
 echo.
+set "MAKE_SHORTCUTS="
 set /p MAKE_SHORTCUTS="Create 'Claude Turbo' and 'uninstall' shortcuts on your Desktop? (Y/N) [Y]: "
-if "%MAKE_SHORTCUTS%"=="" set MAKE_SHORTCUTS=Y
-if /I "%MAKE_SHORTCUTS%"=="Y" (
-  powershell -NoProfile -ExecutionPolicy Bypass -File "%~dp0scripts\create-desktop-shortcuts.ps1"
+if "!MAKE_SHORTCUTS!"=="" set "MAKE_SHORTCUTS=Y"
+if /I "!MAKE_SHORTCUTS!"=="Y" (
+  powershell -NoProfile -ExecutionPolicy Bypass -File "!INSTALL_DIR!\scripts\create-desktop-shortcuts.ps1"
 )
 
 echo.
-echo [3/3] Setup complete!
-echo   - Restart Claude Desktop / open a new Claude Code session to activate hooks & MCP App.
+echo [4/4] Setup complete!
+echo   - Installed to: !INSTALL_DIR!
+echo   - You can safely delete the downloaded zip/extract folder if installed elsewhere.
+echo   - Restart Claude Desktop / open a new Claude Code session to activate hooks ^& MCP App.
 echo   - Ask Claude "Show my token dashboard" or run /turbo-stats anytime.
 echo.
+set "OPEN_UI="
 set /p OPEN_UI="Launch the live Token Usage Dashboard UI now? (Y/N) [Y]: "
-if "%OPEN_UI%"=="" set OPEN_UI=Y
-if /I "%OPEN_UI%"=="Y" (
-  start "Claude Turbo Dashboard" cmd /k node "%~dp0cli\turbo.mjs" ui --open
+if "!OPEN_UI!"=="" set "OPEN_UI=Y"
+if /I "!OPEN_UI!"=="Y" (
+  start "Claude Turbo Dashboard" cmd /k node "!INSTALL_DIR!\cli\turbo.mjs" ui --open
 )
 
 echo.

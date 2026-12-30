@@ -120,14 +120,15 @@ Run `node cli/turbo.mjs benchmark` on any repo to measure your own savings acros
 ## 🚀 Quick Start
 
 ### Option 1 — One-Click Installer (Recommended)
-Download **`claude-turbo-v1.7.1.zip`** from the [Releases page](https://github.com/grittan/claude-turbo/releases), extract it anywhere you'd like to keep it, and run:
+Download **`claude-turbo-v1.7.2.zip`** from the [Releases page](https://github.com/grittan/claude-turbo/releases), extract it anywhere, and run:
 
-- **Windows**: Double-click **`install.bat`** *(checks Node.js 18+, installs globally for Claude Code + Claude Desktop, runs health check, optionally adds Desktop shortcuts, and launches the live dashboard)*.
+- **Windows**: Double-click **`install.bat`** *(checks Node.js 18+, **asks where you want to install** — defaults to `%LOCALAPPDATA%\claude-turbo` or press **`B`** to browse for any folder — copies the clean runtime there so you can delete the downloaded zip, installs globally for Claude Code + Claude Desktop, runs health check, optionally adds Desktop shortcuts, and launches the live dashboard)*.
 - **macOS / Linux**:
   ```bash
   chmod +x install.sh uninstall.sh
   ./install.sh
   ```
+  *(Asks where you want to install — defaults to `~/.local/share/claude-turbo`, or type `.` to keep in place or enter any custom folder.)*
 
 To cleanly uninstall at any time: double-click **`uninstall.bat`** (Windows) or run **`./uninstall.sh`** (macOS/Linux).
 
@@ -136,9 +137,10 @@ To cleanly uninstall at any time: double-click **`uninstall.bat`** (Windows) or 
 git clone https://github.com/grittan/claude-turbo.git
 cd claude-turbo
 
-node cli/turbo.mjs install --global --dry-run   # Preview changes
-node cli/turbo.mjs install --global             # Install for Claude Code + Claude Desktop (auto-backups)
-node cli/turbo.mjs ui --open                    # Open live web dashboard (http://127.0.0.1:4319)
+node cli/turbo.mjs install --global --dry-run                       # Preview changes
+node cli/turbo.mjs install --global                                 # Install in-place for Claude Code + Claude Desktop
+node cli/turbo.mjs install --global --install-dir ~/Apps/claude-turbo # Or install to a custom folder
+node cli/turbo.mjs ui --open                                        # Open live web dashboard (http://127.0.0.1:4319)
 ```
 
 ### 🖥️ How to Open & Auto-Load Inside Claude's Built-In Browser (Step-by-Step)

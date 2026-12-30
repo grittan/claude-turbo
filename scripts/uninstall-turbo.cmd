@@ -18,4 +18,7 @@ if /I not "%CONFIRM%"=="Y" (
 echo.
 node "%~dp0..\cli\turbo.mjs" uninstall --global
 echo.
+for %%I in ("%~dp0..") do set "TURBO_DIR=%%~fI"
+echo Note: You can also delete "%TURBO_DIR%" if you no longer need the program files.
+echo.
 pause
