@@ -16,6 +16,10 @@ if /I not "%CONFIRM%"=="Y" (
   exit /b 0
 )
 echo.
+where node >nul 2>&1 || (
+  if exist "%ProgramFiles%\nodejs\node.exe" set "PATH=%ProgramFiles%\nodejs;%PATH%"
+  if exist "%LOCALAPPDATA%\Programs\nodejs\node.exe" set "PATH=%LOCALAPPDATA%\Programs\nodejs;%PATH%"
+)
 node "%~dp0..\cli\turbo.mjs" uninstall --global
 echo.
 for %%I in ("%~dp0..") do set "TURBO_DIR=%%~fI"

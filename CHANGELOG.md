@@ -2,6 +2,16 @@
 
 All notable changes to **claude-turbo** are documented in this file.
 
+## [1.7.4] — 2026-12-30
+
+### Improved
+- **1-Click Node.js Auto-Detect & Auto-Install in Windows Installer (`install.bat`, `scripts/launch-ui.cmd`, `scripts/uninstall-turbo.cmd`)**:
+  - Automatically checks `%ProgramFiles%\nodejs` and `%LOCALAPPDATA%\Programs\nodejs` if `node` isn't yet on `PATH` (fixes "Node.js not found" right after installing Node).
+  - If Node.js v18+ isn't installed yet, offers a **1-click `Y/N` auto-install of Node.js LTS via `winget`**, refreshes `PATH` in-place, and continues installing `claude-turbo` seamlessly in the same window.
+  - Updated Local/LAN LLM offline hint (`lib/local-llm.mjs`) to also remind Ollama Desktop users to switch on **Settings → "Expose Ollama to the network"**.
+
+---
+
 ## [1.7.3] — 2026-12-30
 
 ### Added & Improved

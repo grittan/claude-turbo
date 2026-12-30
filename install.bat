@@ -10,8 +10,36 @@ echo.
 
 where node >nul 2>&1
 if errorlevel 1 (
-  echo [ERROR] Node.js ^(v18+^) is required but was not found in PATH.
-  echo Download Node.js from https://nodejs.org/ and run install.bat again.
+  if exist "%ProgramFiles%\nodejs\node.exe" (
+    set "PATH=%ProgramFiles%\nodejs;%PATH%"
+  ) else if exist "%LOCALAPPDATA%\Programs\nodejs\node.exe" (
+    set "PATH=%LOCALAPPDATA%\Programs\nodejs;%PATH%"
+  )
+)
+
+where node >nul 2>&1
+if errorlevel 1 (
+  echo Node.js ^(v18+^) was not found on this PC.
+  echo.
+  where winget >nul 2>&1
+  if not errorlevel 1 (
+    set "INSTALL_NODE="
+    set /p INSTALL_NODE="Auto-install Node.js LTS now via winget? (Y/N) [Y]: "
+    if "!INSTALL_NODE!"=="" set "INSTALL_NODE=Y"
+    if /I "!INSTALL_NODE!"=="Y" (
+      echo Installing Node.js LTS...
+      winget install --id OpenJS.NodeJS.LTS --exact --accept-source-agreements --accept-package-agreements
+      if exist "%ProgramFiles%\nodejs\node.exe" set "PATH=%ProgramFiles%\nodejs;%PATH%"
+      if exist "%LOCALAPPDATA%\Programs\nodejs\node.exe" set "PATH=%LOCALAPPDATA%\Programs\nodejs;%PATH%"
+    )
+  )
+)
+
+where node >nul 2>&1
+if errorlevel 1 (
+  echo.
+  echo [ERROR] Node.js ^(v18+^) is required but could not be found in PATH.
+  echo Download Node.js from https://nodejs.org/ then double-click install.bat again.
   echo.
   pause
   exit /b 1
