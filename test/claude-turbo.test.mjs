@@ -786,7 +786,7 @@ describe("usage-scanner & Web Dashboard UI server", () => {
       const snapRes = await fetch(`${url}/api/snapshot`);
       const snap = await snapRes.json();
       assert.equal(snap.hasRealData, true);
-      assert.equal(snap.version, "1.8.0");
+      assert.equal(snap.version, "1.8.1");
       assert.equal(snap.mode, "balanced");
       assert.ok(snap.promptCache && typeof snap.promptCache.status === "string");
       assert.ok(snap.plainSummary && typeof snap.plainSummary.text === "string");
@@ -834,12 +834,12 @@ describe("usage-scanner & Web Dashboard UI server", () => {
       // Verify /api/doctor & /api/audit endpoints
       const docRes = await fetch(`${url}/api/doctor`);
       const doc = await docRes.json();
-      assert.equal(doc.version, "1.8.0");
+      assert.equal(doc.version, "1.8.1");
       assert.ok(Array.isArray(doc.checks) && doc.checks.length >= 6);
 
       const auditRes = await fetch(`${url}/api/audit?demo=1`);
       const auditBody = await auditRes.json();
-      assert.equal(auditBody.version, "1.8.0");
+      assert.equal(auditBody.version, "1.8.1");
       assert.ok(auditBody.baselineTokens > 0);
       assert.ok(Array.isArray(auditBody.recommendations) && auditBody.recommendations.length > 0);
 
@@ -989,6 +989,22 @@ describe("usage-scanner & Web Dashboard UI server", () => {
         body: JSON.stringify({ task: "ask", prompt: "hi", demo: true }),
       });
       assert.equal(offloadCsrfRes.status, 403, "cross-origin offload must be blocked with 403");
+
+      // Verify v1.8.1 GET /api/local-llm/files (demo sanitized + Secret Guard filtering)
+      const filesDemoRes = await fetch(`${url}/api/local-llm/files?demo=1`);
+      assert.equal(filesDemoRes.status, 200);
+      const filesDemo = await filesDemoRes.json();
+      assert.equal(filesDemo.dir, "my-web-app");
+      assert.equal(filesDemo.defaultFile, "src/server.ts");
+
+      const listDir = path.join(tmpRoot, "quick-pick-dir");
+      fs.mkdirSync(listDir, { recursive: true });
+      fs.writeFileSync(path.join(listDir, "README.md"), "# Hello\n");
+      fs.writeFileSync(path.join(listDir, ".env"), "SECRET=123\n");
+      const filesRealRes = await fetch(`${url}/api/local-llm/files?dir=${encodeURIComponent(listDir)}`);
+      const filesReal = await filesRealRes.json();
+      assert.equal(filesReal.defaultFile, "README.md");
+      assert.equal(filesReal.files.includes(".env"), false, "quick-pick must never list .env files");
 
       const budgetRes = await fetch(`${url}/api/budget`, {
         method: "POST",
@@ -1166,7 +1182,7 @@ describe("v1.6.0 features: Bloat Auditor, Prompt-Cache TTL, Saved-Log Query, Ext
     );
 
     const rep = runBloatAudit({ claudeDir: fakeClaude, homeDir: fakeHome, projectDir: projDir, includeDesktop: false });
-    assert.equal(rep.version, "1.8.0");
+    assert.equal(rep.version, "1.8.1");
     assert.ok(rep.baselineTokens > 1500, "should sum bloated CLAUDE.md + MCP servers + skills + agents");
     const lens = rep.mcpServers.find((m) => m.name === "code-lens");
     const jira = rep.mcpServers.find((m) => m.name === "dormant-jira");

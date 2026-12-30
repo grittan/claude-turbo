@@ -1239,9 +1239,22 @@
         <button type="button" class="tab-btn" data-task="ask" data-tip-title="Quick Question on Local LLM" data-tip="Ask your local/LAN coding model anything without spending Claude quota.">💬 Ask Local LLM</button>
       </div>
 
-      <div class="field" id="offloadFilesField">
-        <label>File Path(s) to Summarize (one per line or comma-separated — .env / keys blocked by Secret Guard)</label>
-        <textarea id="offloadFilesIn" class="opt-textarea" style="min-height:54px;margin-bottom:0;" placeholder="C:\path\to\big-file.ts&#10;C:\path\to\another-file.mjs"></textarea>
+      <div id="offloadFilesField">
+        <div class="field" style="margin-bottom:8px;">
+          <div style="display:flex;justify-content:space-between;align-items:center;gap:6px;margin-bottom:4px;">
+            <label style="margin:0;">Default Folder (Base Path for relative files)</label>
+            <div style="display:flex;gap:5px;">
+              <button type="button" id="offloadScanDirBtn" style="font-size:10.5px;padding:2px 7px;" data-tip-title="Load Files From Folder" data-tip="Lists safe non-sensitive files in this folder as 1-click quick-pick chips below.">🔄 List Files</button>
+              <button type="button" id="offloadSaveDefBtn" style="font-size:10.5px;padding:2px 7px;" data-tip-title="Save as Default Folder &amp; File" data-tip="Remembers this folder and file list in ~/.claude-turbo/config.json so they pre-fill automatically next time you open Offload.">💾 Save Default</button>
+            </div>
+          </div>
+          <input type="text" id="offloadBaseDirIn" placeholder="Auto-detected project folder (or paste any path, e.g. D:\my-project)" />
+        </div>
+        <div class="field" style="margin-bottom:8px;">
+          <label>File(s) to Summarize (relative to Default Folder or full path — .env / keys blocked by Secret Guard)</label>
+          <textarea id="offloadFilesIn" class="opt-textarea" style="min-height:48px;margin-bottom:5px;" placeholder="README.md&#10;src/index.ts"></textarea>
+          <div id="offloadQuickFiles" class="savings-chips" style="margin-bottom:0;max-height:66px;overflow-y:auto;"></div>
+        </div>
       </div>
 
       <div class="field" id="offloadLogField" style="display:none;">
@@ -1300,7 +1313,7 @@
   </div>
 
   <script>
-    const UI_VERSION = "1.8.0";
+    const UI_VERSION = "1.8.1";
     const CIRC = 2 * Math.PI * 44;
     const IS_MCP_APP = window.parent && window.parent !== window;
     let state = {
@@ -2697,29 +2710,73 @@
       }
     }
 
+    async function loadOffloadQuickFiles(dirOverride, prefillIfEmpty = false) {
+      const box = document.getElementById("offloadQuickFiles");
+      if (!box) return;
+      if (IS_MCP_APP) { box.innerHTML = ""; return; }
+      const baseDirIn = document.getElementById("offloadBaseDirIn");
+      const filesIn = document.getElementById("offloadFilesIn");
+      const dir = (dirOverride !== undefined ? dirOverride : baseDirIn.value).trim();
+      try {
+        const q = state.demoMode
+          ? "/api/local-llm/files?demo=1"
+          : `/api/local-llm/files${dir ? `?dir=${encodeURIComponent(dir)}` : ""}`;
+        const r = await fetch(q);
+        const data = await r.json();
+        if (data?.dir && !baseDirIn.value.trim()) baseDirIn.value = data.dir;
+        if (prefillIfEmpty && !filesIn.value.trim() && data?.defaultFile) {
+          filesIn.value = data.defaultFile;
+        }
+        const list = (data?.files || []).slice(0, 14);
+        if (!list.length) {
+          box.innerHTML = data?.error ? `<span style="font-size:11px;color:var(--muted);">${esc(data.error)}</span>` : "";
+          return;
+        }
+        box.innerHTML = list
+          .map((f) => `<button type="button" class="cmd-chip offload-file-chip" data-file="${esc(f)}" style="font-size:10.5px;padding:2px 7px;" data-tip-title="Add File to Summarize" data-tip="Click to select or append ${esc(f)} into the file list above.">+ ${esc(f)}</button>`)
+          .join("");
+      } catch {
+        box.innerHTML = "";
+      }
+    }
+
     function openOffloadModal() {
       const l = state.snapshot?.config?.localLlm || {};
       const badge = document.getElementById("offloadWorkerBadge");
+      const baseDirIn = document.getElementById("offloadBaseDirIn");
+      const filesIn = document.getElementById("offloadFilesIn");
+      const promptIn = document.getElementById("offloadPromptIn");
       if (state.demoMode) {
         badge.className = "badge green";
         badge.textContent = "Demo · qwen2.5-coder:14b";
-      } else if (l.enabled) {
-        badge.className = "badge green";
-        badge.textContent = `${l.model || "local"} · 0 Claude tok`;
+        baseDirIn.value = "my-web-app";
+        if (!filesIn.value.trim()) filesIn.value = "src/server.ts";
       } else {
-        badge.className = "badge amber";
-        badge.textContent = "Worker Disabled — Click ⚙ Settings";
+        if (l.enabled) {
+          badge.className = "badge green";
+          badge.textContent = `${l.model || "local"} · 0 Claude tok`;
+        } else {
+          badge.className = "badge amber";
+          badge.textContent = "Worker Disabled — Click ⚙ Settings";
+        }
+        if (!baseDirIn.value.trim() && l.defaultDir) baseDirIn.value = l.defaultDir;
+        if (!filesIn.value.trim() && l.defaultFiles) filesIn.value = l.defaultFiles;
+      }
+      if (!promptIn.value.trim() && offloadTask === "summarize_files") {
+        promptIn.value = "Summarize what this file does, its key exports/functions, and any issues in 5 crisp bullets.";
       }
       setOffloadTask(offloadTask);
       offloadModal.classList.add("open");
+      loadOffloadQuickFiles(baseDirIn.value, true);
       setTimeout(() => {
-        const focusEl = offloadTask === "summarize_files" ? document.getElementById("offloadFilesIn") : document.getElementById("offloadPromptIn");
+        const focusEl = offloadTask === "summarize_files" ? filesIn : promptIn;
         focusEl?.focus();
       }, 50);
     }
 
     async function runOffloadFromUi() {
       const prompt = document.getElementById("offloadPromptIn").value.trim();
+      const baseDir = document.getElementById("offloadBaseDirIn").value.trim();
       const filesRaw = document.getElementById("offloadFilesIn").value.trim();
       const files = filesRaw ? filesRaw.split(/[\r\n,]+/).map((s) => s.trim()).filter(Boolean) : [];
       const logFile = document.getElementById("offloadLogIn").value.trim();
@@ -2749,6 +2806,7 @@
         const payload = {
           task: offloadTask,
           prompt: prompt || (offloadTask === "analyze_log" ? "Diagnose the root cause and failing lines concisely." : "Summarize key exports and logic concisely."),
+          baseDir: offloadTask === "summarize_files" && baseDir ? baseDir : undefined,
           files: offloadTask === "summarize_files" ? files : undefined,
           logFile: offloadTask === "analyze_log" && logFile ? logFile : undefined,
           demo: state.demoMode,
@@ -2797,6 +2855,50 @@
 
     document.getElementById("offloadBtn").addEventListener("click", openOffloadModal);
     document.getElementById("kpiLlmCard").addEventListener("click", openOffloadModal);
+    document.getElementById("offloadScanDirBtn").addEventListener("click", () => {
+      loadOffloadQuickFiles(document.getElementById("offloadBaseDirIn").value, false);
+      showToast("Refreshed file list from folder");
+    });
+    document.getElementById("offloadBaseDirIn").addEventListener("keydown", (e) => {
+      if (e.key === "Enter") {
+        e.preventDefault();
+        loadOffloadQuickFiles(e.target.value, false);
+      }
+    });
+    document.getElementById("offloadQuickFiles").addEventListener("click", (e) => {
+      const chip = e.target.closest(".offload-file-chip");
+      if (!chip?.dataset.file) return;
+      const f = chip.dataset.file;
+      const ta = document.getElementById("offloadFilesIn");
+      const existing = ta.value.split(/[\r\n,]+/).map((s) => s.trim()).filter(Boolean);
+      if (existing.includes(f)) {
+        ta.value = existing.filter((x) => x !== f).join("\n");
+      } else {
+        ta.value = [...existing, f].join("\n");
+      }
+    });
+    document.getElementById("offloadSaveDefBtn").addEventListener("click", async () => {
+      if (state.demoMode) { showToast("Switch off Demo Preview to save your real default folder & file"); return; }
+      const defaultDir = document.getElementById("offloadBaseDirIn").value.trim();
+      const defaultFiles = document.getElementById("offloadFilesIn").value.trim();
+      try {
+        let snap;
+        if (IS_MCP_APP) snap = await mcpCallTool("turbo_update_local_llm", { defaultDir, defaultFiles });
+        else {
+          const r = await fetch("/api/local-llm", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ defaultDir, defaultFiles }),
+          });
+          snap = await r.json();
+          if (!r.ok) throw new Error(snap.error || "Save failed");
+        }
+        if (snap?.activeContext) renderSnapshot(snap);
+        showToast("Saved default folder & file for Summarize!");
+      } catch (err) {
+        showToast("Error: " + err.message);
+      }
+    });
     document.getElementById("closeOffloadBtn").addEventListener("click", () => offloadModal.classList.remove("open"));
     document.getElementById("offloadSettingsBtn").addEventListener("click", () => {
       offloadModal.classList.remove("open");
@@ -3128,7 +3230,7 @@
         try {
           const initRes = await mcpSendRequest("ui/initialize", {
             protocolVersion: "2026-01-26",
-            appInfo: { name: "claude-turbo", version: "1.8.0" },
+            appInfo: { name: "claude-turbo", version: "1.8.1" },
             appCapabilities: {
               availableDisplayModes: ["inline", "fullscreen", "pip"],
             },

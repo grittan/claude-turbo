@@ -2,6 +2,15 @@
 
 All notable changes to **claude-turbo** are documented in this file.
 
+## [1.8.1] — 2026-12-30
+
+### Added
+- **Default Folder, Auto-Pre-Filled File & 1-Click Quick-Pick File Chips in `🚀 Offload` (`ui/index.html`, `ui/server.mjs` `GET /api/local-llm/files`, `lib/dashboard-actions.mjs`)**:
+  - Pre-fills a ready-to-run **Default Folder**, **Default File** (`README.md` / top code file), and default summary prompt the moment you open **`🚀 Offload` → `📄 Summarize Files`** — zero blank boxes!
+  - Adds clickable **Quick-Pick File Chips** from your chosen folder (automatically skipping `.git`, `node_modules`, binaries, and `.env`/secret files via Secret Guard), relative path resolution against Default Folder, and **`💾 Save Default`** to remember your favorite folder & file in `~/.claude-turbo/config.json` (strictly sanitized in Demo Preview).
+
+---
+
 ## [1.8.0] — 2026-12-30
 
 ### Added

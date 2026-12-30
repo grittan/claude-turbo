@@ -7,7 +7,7 @@ import http from "node:http";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { buildDemoBloatAudit, runBloatAudit } from "../lib/bloat-auditor.mjs";
-import { getStateDir } from "../lib/config.mjs";
+import { getStateDir, loadConfig, PLUGIN_ROOT } from "../lib/config.mjs";
 import {
   applyModeAction,
   buildDemoSnapshot,
@@ -31,6 +31,7 @@ import {
 } from "../lib/ollama-setup.mjs";
 import { optimizePrompt } from "../lib/prompt-optimizer.mjs";
 import { pushCommandToClaudeApp } from "../lib/push-to-claude.mjs";
+import { checkSensitiveFilePath } from "../lib/secret-guard.mjs";
 import { buildDashboardSnapshot } from "../lib/usage-scanner.mjs";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -178,7 +179,7 @@ export function startDashboardServer(options = {}) {
         sendJson(res, 200, {
           ok: true,
           service: "claude-turbo-ui",
-          version: "1.8.0",
+          version: "1.8.1",
           port: actualPort,
         });
         return;
@@ -356,10 +357,68 @@ export function startDashboardServer(options = {}) {
         return;
       }
 
+      if (req.method === "GET" && url.pathname === "/api/local-llm/files") {
+        const isDemo = url.searchParams.get("demo") === "1" || url.searchParams.get("demo") === "true";
+        if (isDemo) {
+          sendJson(res, 200, {
+            ok: true,
+            dir: "my-web-app",
+            defaultFile: "src/server.ts",
+            files: ["README.md", "src/server.ts", "src/auth.ts", "src/checkout.ts", "package.json"],
+          });
+          return;
+        }
+        const cfg = loadConfig();
+        const requestedDir = String(url.searchParams.get("dir") || "").trim();
+        const fallbackDir = cfg.localLlm?.defaultDir || process.cwd() || PLUGIN_ROOT;
+        const targetDir = path.resolve(requestedDir || fallbackDir);
+        if (!fs.existsSync(targetDir) || !fs.statSync(targetDir).isDirectory()) {
+          sendJson(res, 200, { ok: false, dir: targetDir, defaultFile: "", files: [], error: "Folder not found." });
+          return;
+        }
+        const skipDirs = new Set([".git", "node_modules", "dist", "build", ".next", "__pycache__", ".venv", "venv"]);
+        const found = [];
+        try {
+          for (const ent of fs.readdirSync(targetDir, { withFileTypes: true })) {
+            if (found.length >= 24) break;
+            if (ent.isFile()) {
+              const full = path.join(targetDir, ent.name);
+              if (checkSensitiveFilePath(full).sensitive) continue;
+              if (/\.(png|jpg|jpeg|webp|gif|ico|zip|exe|dll|pdf|mp4|woff2?)$/i.test(ent.name)) continue;
+              found.push(ent.name);
+            } else if (ent.isDirectory() && !skipDirs.has(ent.name) && !ent.name.startsWith(".")) {
+              try {
+                for (const sub of fs.readdirSync(path.join(targetDir, ent.name), { withFileTypes: true })) {
+                  if (found.length >= 24) break;
+                  if (!sub.isFile()) continue;
+                  const rel = `${ent.name}/${sub.name}`;
+                  const full = path.join(targetDir, ent.name, sub.name);
+                  if (checkSensitiveFilePath(full).sensitive) continue;
+                  if (/\.(png|jpg|jpeg|webp|gif|ico|zip|exe|dll|pdf|mp4|woff2?)$/i.test(sub.name)) continue;
+                  found.push(rel);
+                }
+              } catch {
+                // ignore unreadable subdir
+              }
+            }
+          }
+        } catch {
+          // ignore
+        }
+        const preferred =
+          found.find((f) => /^readme\.md$/i.test(f)) ||
+          found.find((f) => /\.(mjs|js|ts|tsx|py|go|rs)$/i.test(f)) ||
+          found[0] ||
+          "";
+        sendJson(res, 200, { ok: true, dir: targetDir, defaultFile: preferred, files: found });
+        return;
+      }
+
       if (req.method === "POST" && url.pathname === "/api/local-llm/offload") {
         const body = await readJsonBody(req);
         const task = String(body.task || "ask");
         const prompt = String(body.prompt || "").trim();
+        const baseDir = String(body.baseDir || "").replace(/[\r\n\0]/g, "").trim();
         const files = (Array.isArray(body.files)
           ? body.files.map((s) => String(s || "").trim()).filter(Boolean)
           : typeof body.files === "string"
@@ -387,10 +446,14 @@ export function startDashboardServer(options = {}) {
           return;
         }
         try {
+          const resolvePathFn = baseDir
+            ? (p) => (path.isAbsolute(p) ? p : path.resolve(baseDir, p))
+            : undefined;
           const result = await runLocalOffload({
             task,
             prompt,
             files,
+            resolvePathFn,
             logFile: body.logFile ? String(body.logFile).trim() : undefined,
             model: safeModelOpt,
           });
