@@ -13,6 +13,7 @@ import { applyModeAction, updateLocalLlmAction } from "../lib/dashboard-actions.
 import { runDoctorChecks } from "../lib/doctor.mjs";
 import { ensureDashboardRunning } from "../lib/ensure-dashboard.mjs";
 import { getLocalLlmConfig, probeLocalLlm, runLocalOffload } from "../lib/local-llm.mjs";
+import { generateUnixWorkerSh, generateWindowsWorkerBat } from "../lib/ollama-setup.mjs";
 import { OPERATING_MODES } from "../lib/modes.mjs";
 import { addProjectNote, readProjectMemory } from "../lib/project-memory.mjs";
 import { optimizePrompt } from "../lib/prompt-optimizer.mjs";
@@ -705,6 +706,19 @@ function cmdRemember(flags = {}) {
 
 async function cmdLlm(flags = {}) {
   const action = (flags._[0] || "status").toLowerCase();
+  if (action === "setup") {
+    const model = typeof flags.model === "string" ? flags.model : "qwen2.5-coder:14b";
+    const targetOs = (typeof flags.os === "string" ? flags.os : process.platform === "win32" ? "windows" : "unix").toLowerCase();
+    const isWin = targetOs === "windows" || targetOs === "win" || targetOs === "bat";
+    const scriptText = isWin ? generateWindowsWorkerBat({ model, lanAccess: true }) : generateUnixWorkerSh({ model, lanAccess: true });
+    const outPath = flags.out
+      ? path.resolve(flags.out)
+      : path.resolve(process.cwd(), isWin ? "Setup-Ollama-Worker.bat" : "setup-ollama-worker.sh");
+    fs.writeFileSync(outPath, scriptText, "utf8");
+    console.log(`✓ Generated 1-click Ollama Worker installer (${model}) -> ${outPath}`);
+    console.log(isWin ? "  Copy & double-click it on your 2nd Windows PC (or run locally)." : "  Run: chmod +x setup-ollama-worker.sh && ./setup-ollama-worker.sh");
+    return;
+  }
   if (action === "config") {
     const patch = {};
     if (flags.url) patch.endpoint = flags.url;
@@ -1001,7 +1015,7 @@ Usage:
 Commands:
   ui [--port 4319] [--open]       Launch the live Token Usage & Remaining-Quota Web Dashboard
   stats [--json] [--reset]        Print current usage, remaining quota, and tokens saved
-  llm status|config|ask           Configure/test your local or LAN Ollama / LM Studio GPU worker
+  llm status|config|setup|ask     Configure, generate 1-click Ollama worker installer, or test local/LAN LLM
   audit [--project <dir>] [--json] Audit fixed startup tokens (CLAUDE.md, skills, agents & unused 30d MCPs)
   remember "<note>" [--list]      Save/list cross-session architectural notes for the current repo
   mode [balanced|max-savings|gentle] Switch 1-click token-saving & guardrail preset

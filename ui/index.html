@@ -1131,19 +1131,40 @@
 
   <!-- Local / LAN LLM Offload Worker Modal -->
   <div class="modal-backdrop" id="localLlmModal">
-    <div class="modal" style="max-width: 540px;">
-      <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;margin-bottom:10px;">
+    <div class="modal" style="max-width: 610px;">
+      <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;margin-bottom:8px;">
         <h2 style="margin:0;">🖥️ Local / LAN LLM Offload Worker</h2>
         <span class="badge" id="llmStatusBadge">Not tested</span>
       </div>
-      <p style="font-size:12px;color:var(--muted);margin-bottom:12px;">
-        Connect Ollama or LM Studio on this PC or another computer on your local network so Claude can offload bulky file summaries, log triage, and boilerplate drafting for <strong>0 Claude tokens</strong> (Secret Guard stays active).
+      <p style="font-size:12px;color:var(--muted);margin-bottom:10px;">
+        Connect Ollama or LM Studio on this PC or a second GPU computer on your LAN so Claude offloads bulky file summaries, log triage, and boilerplate drafting for <strong>0 Claude tokens</strong> (Secret Guard stays active).
       </p>
-      <div class="toggle-row" style="margin-bottom:12px;">
+
+      <div class="guide-block" style="margin-bottom:11px;padding:10px 12px;">
+        <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;margin-bottom:7px;">
+          <strong style="font-size:12px;color:#38bdf8;">⚡ 1-Click Ollama Worker Setup (No Manual Commands)</strong>
+          <select id="llmSetupModelSelect" style="padding:3px 7px;font-size:11px;background:var(--bg);" data-tip-title="Pick Coding Model by GPU VRAM" data-tip="7B fits 8 GB VRAM, 14B fits 12-16 GB VRAM (recommended), 32B / 30B MoE fits 24+ GB VRAM.">
+            <option value="qwen2.5-coder:7b">qwen2.5-coder:7b (~4.7 GB · 8GB VRAM)</option>
+            <option value="qwen2.5-coder:14b" selected>qwen2.5-coder:14b (~9 GB · 12-16GB VRAM)</option>
+            <option value="qwen2.5-coder:32b">qwen2.5-coder:32b (~19 GB · 24GB VRAM)</option>
+            <option value="qwen3:8b">qwen3:8b (~5.2 GB · 8GB VRAM)</option>
+            <option value="qwen3-coder:30b-a3b">qwen3-coder:30b-a3b (~18 GB · 24GB MoE)</option>
+          </select>
+        </div>
+        <div style="display:flex;flex-wrap:wrap;gap:6px;">
+          <button type="button" id="llmInstallLocalBtn" class="primary" style="font-size:11.5px;padding:5px 10px;" data-tip-title="1-Click Install Ollama on THIS PC" data-tip="Automatically installs Ollama on this computer, starts the server on 127.0.0.1:11434, pulls the selected coding model, and enables offloading in Claude Turbo.">⚡ Auto-Install on This PC</button>
+          <button type="button" id="llmDownloadWinBtn" class="accent-soft" style="font-size:11.5px;padding:5px 10px;" data-tip-title="Download 1-Click Windows 2nd-PC Installer" data-tip="Downloads Setup-Ollama-Worker.bat — double-click it on your 2nd Windows PC to install Ollama, set OLLAMA_HOST=0.0.0.0, allow LocalSubnet firewall port 11434, and pull the model automatically.">⬇ 2nd-PC Setup (.bat)</button>
+          <button type="button" id="llmDownloadUnixBtn" style="font-size:11.5px;padding:5px 10px;" data-tip-title="Download 1-Click macOS / Linux 2nd-PC Installer" data-tip="Downloads setup-ollama-worker.sh for a 2nd Mac or Linux machine (installs Ollama, enables LAN sharing, and pulls the model).">⬇ Mac/Linux (.sh)</button>
+          <button type="button" id="llmCopyCmdBtn" style="font-size:11.5px;padding:5px 10px;" data-tip-title="Copy 1-Line Setup Command" data-tip="Copies a ready-to-paste 1-line command to set up Ollama with LAN sharing on another Windows PC.">📋 Copy Cmd</button>
+        </div>
+        <div id="llmInstallProgress" style="display:none;margin-top:8px;"></div>
+      </div>
+
+      <div class="toggle-row" style="margin-bottom:10px;">
         <div><strong>Enable Local/LAN LLM Offloading</strong><small>Exposes your worker to code-lens <code>local_offload</code></small></div>
         <label class="switch"><input type="checkbox" id="llmEnabledChk" /><span class="slider"></span></label>
       </div>
-      <div style="display:flex;gap:6px;margin-bottom:10px;">
+      <div style="display:flex;gap:6px;margin-bottom:9px;">
         <button type="button" id="llmPresetOllama" style="font-size:11.5px;">Ollama (:11434)</button>
         <button type="button" id="llmPresetLmStudio" style="font-size:11.5px;">LM Studio (:1234)</button>
         <button type="button" id="llmTestBtn" class="accent-soft" style="margin-left:auto;">Test &amp; Fetch Models</button>
@@ -1201,7 +1222,7 @@
   </div>
 
   <script>
-    const UI_VERSION = "1.7.0";
+    const UI_VERSION = "1.7.1";
     const CIRC = 2 * Math.PI * 44;
     const IS_MCP_APP = window.parent && window.parent !== window;
     let state = {
@@ -2523,6 +2544,94 @@
     document.getElementById("localLlmBtn").addEventListener("click", openLocalLlmModal);
     document.getElementById("cancelLlmBtn").addEventListener("click", () => localLlmModal.classList.remove("open"));
     document.getElementById("llmTestBtn").addEventListener("click", testLocalLlmConnection);
+
+    // 1-Click Ollama Worker Setup Buttons (This PC auto-install + 2nd-PC downloadable .bat/.sh + Copy Cmd)
+    let llmInstallPoller = null;
+    function getSelectedSetupModel() {
+      return document.getElementById("llmSetupModelSelect").value || "qwen2.5-coder:14b";
+    }
+    document.getElementById("llmSetupModelSelect").addEventListener("change", (e) => {
+      document.getElementById("llmModelIn").value = e.target.value;
+    });
+    function renderInstallProgress(job) {
+      const box = document.getElementById("llmInstallProgress");
+      if (!job || job.state === "idle") { box.style.display = "none"; return; }
+      box.style.display = "block";
+      const cls = job.state === "done" ? "good" : job.state === "error" ? "danger" : "";
+      const tail = (job.logs || []).slice(-4).join("\n");
+      box.innerHTML = `<div class="opt-tip ${cls}"><strong>${esc(job.step || job.state)}</strong>${tail ? `<pre class="opt-out" style="max-height:76px;margin-top:5px;">${esc(tail)}</pre>` : ""}</div>`;
+    }
+    async function pollLocalInstallStatus() {
+      try {
+        const r = await fetch("/api/local-llm/install-status");
+        const data = await r.json();
+        if (data?.job) {
+          renderInstallProgress(data.job);
+          if (data.job.state === "done" || data.job.state === "error") {
+            clearInterval(llmInstallPoller);
+            llmInstallPoller = null;
+            if (data.job.state === "done") {
+              document.getElementById("llmEnabledChk").checked = true;
+              document.getElementById("llmEndpointIn").value = "http://127.0.0.1:11434";
+              document.getElementById("llmModelIn").value = data.job.model || getSelectedSetupModel();
+              showToast("Ollama Worker installed & enabled!");
+              fetchData();
+              testLocalLlmConnection();
+            }
+          }
+        }
+      } catch {}
+    }
+    document.getElementById("llmInstallLocalBtn").addEventListener("click", async () => {
+      if (IS_MCP_APP) {
+        showToast("Open http://127.0.0.1:4319 in browser to run the 1-click installer");
+        return;
+      }
+      const model = getSelectedSetupModel();
+      const btn = document.getElementById("llmInstallLocalBtn");
+      btn.disabled = true;
+      btn.textContent = "Installing…";
+      try {
+        const r = await fetch("/api/local-llm/install-local", {
+          method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ model }),
+        });
+        const data = await r.json();
+        if (!r.ok || !data.ok) throw new Error(data.error || "Install failed");
+        renderInstallProgress(data.job);
+        showToast(`Installing Ollama & pulling ${model}…`);
+        clearInterval(llmInstallPoller);
+        llmInstallPoller = setInterval(pollLocalInstallStatus, 1800);
+      } catch (err) {
+        showToast("Error: " + err.message);
+      } finally {
+        setTimeout(() => { btn.disabled = false; btn.textContent = "⚡ Auto-Install on This PC"; }, 1500);
+      }
+    });
+    document.getElementById("llmDownloadWinBtn").addEventListener("click", () => {
+      const m = encodeURIComponent(getSelectedSetupModel());
+      window.location.href = `/api/local-llm/setup-script?os=windows&model=${m}&lan=1`;
+      showToast("Downloaded Setup-Ollama-Worker.bat — double-click it on your 2nd Windows PC!");
+    });
+    document.getElementById("llmDownloadUnixBtn").addEventListener("click", () => {
+      const m = encodeURIComponent(getSelectedSetupModel());
+      window.location.href = `/api/local-llm/setup-script?os=unix&model=${m}&lan=1`;
+      showToast("Downloaded setup-ollama-worker.sh — run it on your 2nd Mac/Linux PC!");
+    });
+    document.getElementById("llmCopyCmdBtn").addEventListener("click", async () => {
+      const model = getSelectedSetupModel();
+      try {
+        const r = await fetch(`/api/local-llm/setup-info?model=${encodeURIComponent(model)}`);
+        const info = await r.json();
+        const isMac = /mac/i.test(navigator.platform || "");
+        const isLinux = /linux/i.test(navigator.platform || "");
+        const cmd = isMac ? info.oneLiners.macos : isLinux ? info.oneLiners.linux : info.oneLiners.windows;
+        const ok = await copyText(cmd);
+        showToast(ok ? "Copied 1-line Ollama setup command!" : "Copy blocked in sandbox");
+      } catch {
+        const ok = await copyText(`ollama pull ${model}`);
+        showToast(ok ? `Copied ollama pull ${model}` : "Copy blocked");
+      }
+    });
     document.getElementById("llmPresetOllama").addEventListener("click", () => {
       const cur = document.getElementById("llmEndpointIn").value.trim();
       document.getElementById("llmEndpointIn").value = cur.includes(":1234") ? cur.replace(":1234", ":11434") : cur || "http://127.0.0.1:11434";
@@ -2720,7 +2829,7 @@
         try {
           const initRes = await mcpSendRequest("ui/initialize", {
             protocolVersion: "2026-01-26",
-            appInfo: { name: "claude-turbo", version: "1.7.0" },
+            appInfo: { name: "claude-turbo", version: "1.7.1" },
             appCapabilities: {
               availableDisplayModes: ["inline", "fullscreen", "pip"],
             },

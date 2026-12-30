@@ -2,6 +2,19 @@
 
 All notable changes to **claude-turbo** are documented in this file.
 
+## [1.7.1] — 2026-12-30
+
+### Added
+- **⚡ 1-Click Ollama Worker Setup Buttons (`lib/ollama-setup.mjs`, `ui/index.html`, `ui/server.mjs`, `scripts/setup-ollama-worker.bat`, `scripts/setup-ollama-worker.sh`, `cli/turbo.mjs llm setup`)**:
+  - **Zero-Manual-Commands Setup Inside **`🖥️ Local LLM`** (`O`)**: Pick a curated VRAM-labeled coding model (`7B` / `14B` / `32B` / `Qwen 3 8B` / `Qwen 3 Coder 30B MoE`) and click:
+    - **`⚡ Auto-Install on This PC`**: Automatically installs Ollama (`winget` / `brew` / official install script), starts `127.0.0.1:11434`, pulls your chosen coding model with live progress logs, and enables Claude Turbo offloading automatically.
+    - **`⬇ 2nd-PC Setup (.bat)`** / **`⬇ Mac/Linux (.sh)`**: Downloads a ready-to-double-click worker installer for a second LAN computer (installs Ollama, sets `OLLAMA_HOST=0.0.0.0`, opens a **LocalSubnet-only** firewall rule on TCP `11434`, pulls your chosen model, and prints the exact LAN URL to paste into Claude Turbo).
+    - **`📋 Copy Cmd`**: Copies a single ready-to-paste setup command for your platform.
+  - **Bundled Standalone Worker Scripts & CLI Generator**: Includes `scripts/setup-ollama-worker.bat` and `scripts/setup-ollama-worker.sh` in the repo & release `.zip`, plus `node cli/turbo.mjs llm setup --os windows|unix --model <tag> --out <file>`.
+  - **Strict Model-Tag & Demo-Privacy Hardening**: Validates every Ollama model tag against a strict alphanumeric regex (`shell: false`, blocking shell injection), inherits CSRF `403` protection on `/api/local-llm/install-local`, and sanitizes `localLlm.endpoint` in Demo Preview (`http://192.168.1.50:11434`) so personal LAN hostnames never appear in demo screenshots.
+
+---
+
 ## [1.7.0] — 2026-12-30
 
 ### Added

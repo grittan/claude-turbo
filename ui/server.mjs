@@ -18,6 +18,14 @@ import {
 } from "../lib/dashboard-actions.mjs";
 import { runDoctorChecks } from "../lib/doctor.mjs";
 import { probeLocalLlm } from "../lib/local-llm.mjs";
+import {
+  RECOMMENDED_OLLAMA_MODELS,
+  generateUnixWorkerSh,
+  generateWindowsWorkerBat,
+  getCopyableOneLiner,
+  getLocalOllamaInstallStatus,
+  startLocalOllamaInstall,
+} from "../lib/ollama-setup.mjs";
 import { optimizePrompt } from "../lib/prompt-optimizer.mjs";
 import { pushCommandToClaudeApp } from "../lib/push-to-claude.mjs";
 import { buildDashboardSnapshot } from "../lib/usage-scanner.mjs";
@@ -167,7 +175,7 @@ export function startDashboardServer(options = {}) {
         sendJson(res, 200, {
           ok: true,
           service: "claude-turbo-ui",
-          version: "1.7.0",
+          version: "1.7.1",
           port: actualPort,
         });
         return;
@@ -243,6 +251,67 @@ export function startDashboardServer(options = {}) {
       if (req.method === "POST" && url.pathname === "/api/optimize-prompt") {
         const body = await readJsonBody(req);
         sendJson(res, 200, optimizePrompt(body.prompt || ""));
+        return;
+      }
+
+      if (req.method === "GET" && url.pathname === "/api/local-llm/setup-info") {
+        const model = url.searchParams.get("model") || "qwen2.5-coder:14b";
+        try {
+          sendJson(res, 200, {
+            ok: true,
+            recommendedModels: RECOMMENDED_OLLAMA_MODELS,
+            oneLiners: {
+              windows: getCopyableOneLiner("windows", model),
+              macos: getCopyableOneLiner("macos", model),
+              linux: getCopyableOneLiner("linux", model),
+            },
+            installJob: getLocalOllamaInstallStatus(),
+          });
+        } catch (err) {
+          sendJson(res, 400, { ok: false, error: err.message });
+        }
+        return;
+      }
+
+      if (req.method === "GET" && url.pathname === "/api/local-llm/setup-script") {
+        const targetOs = (url.searchParams.get("os") || "windows").toLowerCase();
+        const model = url.searchParams.get("model") || "qwen2.5-coder:14b";
+        const lanAccess = url.searchParams.get("lan") !== "0";
+        try {
+          const isWin = targetOs === "windows" || targetOs === "win" || targetOs === "bat";
+          const content = isWin
+            ? generateWindowsWorkerBat({ model, lanAccess })
+            : generateUnixWorkerSh({ model, lanAccess });
+          const filename = isWin ? "Setup-Ollama-Worker.bat" : "setup-ollama-worker.sh";
+          res.writeHead(200, {
+            ...SECURITY_HEADERS,
+            "Content-Type": "text/plain; charset=utf-8",
+            "Content-Disposition": `attachment; filename="${filename}"`,
+            "Cache-Control": "no-store",
+          });
+          res.end(content);
+        } catch (err) {
+          sendJson(res, 400, { ok: false, error: err.message });
+        }
+        return;
+      }
+
+      if (req.method === "GET" && url.pathname === "/api/local-llm/install-status") {
+        sendJson(res, 200, { ok: true, job: getLocalOllamaInstallStatus() });
+        return;
+      }
+
+      if (req.method === "POST" && url.pathname === "/api/local-llm/install-local") {
+        const body = await readJsonBody(req);
+        try {
+          const resJob = startLocalOllamaInstall({
+            model: body.model || "qwen2.5-coder:14b",
+            dryRun: Boolean(body.dryRun),
+          });
+          sendJson(res, 200, resJob);
+        } catch (err) {
+          sendJson(res, 400, { ok: false, error: err.message });
+        }
         return;
       }
 

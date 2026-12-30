@@ -12,6 +12,7 @@ import { PLUGIN_ROOT, readTotals } from "../lib/config.mjs";
 import { ensureDashboardRunning } from "../lib/ensure-dashboard.mjs";
 import { loadGitignoreMatcher } from "../lib/ignore.mjs";
 import { probeLocalLlm, runLocalOffload, validateLocalLlmEndpoint } from "../lib/local-llm.mjs";
+import { generateUnixWorkerSh, generateWindowsWorkerBat, getCopyableOneLiner, sanitizeOllamaModel } from "../lib/ollama-setup.mjs";
 import { querySavedLog, summarizeLogErrors } from "../lib/log-search.mjs";
 import { addProjectNote, formatProjectMemoryLine, readProjectMemory, recordEditedFile, recordVerifiedCommand } from "../lib/project-memory.mjs";
 import { optimizePrompt } from "../lib/prompt-optimizer.mjs";
@@ -785,7 +786,7 @@ describe("usage-scanner & Web Dashboard UI server", () => {
       const snapRes = await fetch(`${url}/api/snapshot`);
       const snap = await snapRes.json();
       assert.equal(snap.hasRealData, true);
-      assert.equal(snap.version, "1.7.0");
+      assert.equal(snap.version, "1.7.1");
       assert.equal(snap.mode, "balanced");
       assert.ok(snap.promptCache && typeof snap.promptCache.status === "string");
       assert.ok(snap.plainSummary && typeof snap.plainSummary.text === "string");
@@ -833,12 +834,12 @@ describe("usage-scanner & Web Dashboard UI server", () => {
       // Verify /api/doctor & /api/audit endpoints
       const docRes = await fetch(`${url}/api/doctor`);
       const doc = await docRes.json();
-      assert.equal(doc.version, "1.7.0");
+      assert.equal(doc.version, "1.7.1");
       assert.ok(Array.isArray(doc.checks) && doc.checks.length >= 6);
 
       const auditRes = await fetch(`${url}/api/audit?demo=1`);
       const auditBody = await auditRes.json();
-      assert.equal(auditBody.version, "1.7.0");
+      assert.equal(auditBody.version, "1.7.1");
       assert.ok(auditBody.baselineTokens > 0);
       assert.ok(Array.isArray(auditBody.recommendations) && auditBody.recommendations.length > 0);
 
@@ -913,7 +914,49 @@ describe("usage-scanner & Web Dashboard UI server", () => {
       const demo = await demoRes.json();
       assert.equal(demo.isDemo, true);
       assert.equal(demo.budget.plan, "pro", "demo snapshot must declare budget.plan explicitly");
+      assert.equal(demo.config.localLlm.endpoint, "http://192.168.1.50:11434", "demo snapshot must never leak user local LLM hostname");
       assert.ok(demo.burnRate && demo.topProjects.length > 0 && demo.insights.length > 0);
+
+      // Verify v1.7.1 1-Click Ollama Worker Setup HTTP endpoints + CSRF guard
+      const setupInfoRes = await fetch(`${url}/api/local-llm/setup-info?model=qwen2.5-coder:14b`);
+      assert.equal(setupInfoRes.status, 200);
+      const setupInfo = await setupInfoRes.json();
+      assert.equal(setupInfo.ok, true);
+      assert.ok(setupInfo.recommendedModels.length >= 4);
+      assert.match(setupInfo.oneLiners.windows, /OLLAMA_HOST/);
+
+      const winBatRes = await fetch(`${url}/api/local-llm/setup-script?os=windows&model=qwen2.5-coder:7b&lan=1`);
+      assert.equal(winBatRes.status, 200);
+      assert.match(winBatRes.headers.get("content-disposition") || "", /Setup-Ollama-Worker\.bat/);
+      const winBat = await winBatRes.text();
+      assert.match(winBat, /OLLAMA_HOST.*0\.0\.0\.0/);
+      assert.match(winBat, /pull qwen2\.5-coder:7b/);
+
+      const unixShRes = await fetch(`${url}/api/local-llm/setup-script?os=unix&model=qwen2.5-coder:14b&lan=1`);
+      assert.equal(unixShRes.status, 200);
+      assert.match(unixShRes.headers.get("content-disposition") || "", /setup-ollama-worker\.sh/);
+      assert.match(await unixShRes.text(), /MODEL="qwen2\.5-coder:14b"/);
+
+      const badModelRes = await fetch(`${url}/api/local-llm/setup-script?os=windows&model=bad;calc`);
+      assert.equal(badModelRes.status, 400, "must reject shell-injection model names");
+
+      const dryInstallRes = await fetch(`${url}/api/local-llm/install-local`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ model: "qwen2.5-coder:14b", dryRun: true }),
+      });
+      assert.equal(dryInstallRes.status, 200);
+      const dryInstall = await dryInstallRes.json();
+      assert.equal(dryInstall.ok, true);
+      assert.equal(dryInstall.dryRun, true);
+      assert.equal(dryInstall.job.state, "done");
+
+      const installCsrfRes = await fetch(`${url}/api/local-llm/install-local`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json", Origin: "https://evil.example" },
+        body: JSON.stringify({ model: "qwen2.5-coder:14b", dryRun: true }),
+      });
+      assert.equal(installCsrfRes.status, 403, "cross-origin install-local must be blocked with 403");
 
       const budgetRes = await fetch(`${url}/api/budget`, {
         method: "POST",
@@ -1037,7 +1080,7 @@ describe("v1.6.0 features: Bloat Auditor, Prompt-Cache TTL, Saved-Log Query, Ext
     );
 
     const rep = runBloatAudit({ claudeDir: fakeClaude, homeDir: fakeHome, projectDir: projDir, includeDesktop: false });
-    assert.equal(rep.version, "1.7.0");
+    assert.equal(rep.version, "1.7.1");
     assert.ok(rep.baselineTokens > 1500, "should sum bloated CLAUDE.md + MCP servers + skills + agents");
     const lens = rep.mcpServers.find((m) => m.name === "code-lens");
     const jira = rep.mcpServers.find((m) => m.name === "dormant-jira");
@@ -1336,5 +1379,34 @@ describe("v1.6.0 features: Bloat Auditor, Prompt-Cache TTL, Saved-Log Query, Ext
       if (prevState === undefined) delete process.env.CLAUDE_TURBO_STATE_DIR;
       else process.env.CLAUDE_TURBO_STATE_DIR = prevState;
     }
+  });
+
+  test("v1.7.1 1-Click Ollama Worker Setup: strict model sanitization, script generation & CLI llm setup", () => {
+    assert.equal(sanitizeOllamaModel("qwen2.5-coder:14b"), "qwen2.5-coder:14b");
+    assert.throws(() => sanitizeOllamaModel("foo; rm -rf /"), /Invalid Ollama model tag/);
+    assert.throws(() => sanitizeOllamaModel("$(whoami)"), /Invalid Ollama model tag/);
+    assert.throws(() => sanitizeOllamaModel("model & calc.exe"), /Invalid Ollama model tag/);
+
+    const bat = generateWindowsWorkerBat({ model: "qwen2.5-coder:32b", lanAccess: true });
+    assert.match(bat, /LocalSubnet/);
+    assert.match(bat, /pull qwen2\.5-coder:32b/);
+    assert.match(bat, /winget install --id Ollama\.Ollama/);
+
+    const sh = generateUnixWorkerSh({ model: "qwen3:8b", lanAccess: true });
+    assert.match(sh, /OLLAMA_HOST=0\.0\.0\.0/);
+    assert.match(sh, /MODEL="qwen3:8b"/);
+
+    assert.match(getCopyableOneLiner("macos", "qwen2.5-coder:7b"), /brew install/);
+    assert.match(getCopyableOneLiner("linux", "qwen2.5-coder:7b"), /ollama\.com\/install\.sh/);
+
+    const outScript = path.join(tmpRoot, "generated-worker.bat");
+    const cliRes = spawnSync(
+      process.execPath,
+      [path.join(PLUGIN_ROOT, "cli", "turbo.mjs"), "llm", "setup", "--os", "windows", "--model", "qwen2.5-coder:14b", "--out", outScript],
+      { encoding: "utf8" }
+    );
+    assert.equal(cliRes.status, 0, cliRes.stderr);
+    assert.equal(fs.existsSync(outScript), true);
+    assert.match(fs.readFileSync(outScript, "utf8"), /Claude Turbo - 1-Click Ollama Worker Setup/);
   });
 });

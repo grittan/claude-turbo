@@ -11,7 +11,7 @@ Pure Node.js (`>=18`) — works natively on **Windows, macOS, and Linux** with n
 ## ✨ Everything `claude-turbo` Does (v1.7)
 
 ### 1. User-Friendly Live Cockpit, Local/LAN LLM Offloading, Built-In Browser & Bloat Auditor
-- **🖥️ Local & LAN LLM Offload Worker — Ollama & LM Studio (`🖥️ Local LLM` / Shortcut `O` / `node cli/turbo.mjs llm`)**: Connect Ollama (`:11434`) or LM Studio (`:1234`) on this PC or a second GPU computer on your LAN so Claude offloads bulky multi-file summaries, log triage, and boilerplate/test drafts via `code-lens` `local_offload` for **0 Claude tokens** (SSRF-safe LAN-only + Secret Guard enforced + live offloaded-token ROI tracking).
+- **🖥️ Local & LAN LLM Offload Worker + 1-Click Setup Buttons (`🖥️ Local LLM` / Shortcut `O` / `node cli/turbo.mjs llm`)**: Connect Ollama (`:11434`) or LM Studio (`:1234`) on this PC or a second GPU computer on your LAN so Claude offloads bulky multi-file summaries, log triage, and boilerplate/test drafts via `code-lens` `local_offload` for **0 Claude tokens** (SSRF-safe LAN-only + Secret Guard enforced + live offloaded-token ROI tracking). Includes **1-click setup buttons** right inside the modal: **`⚡ Auto-Install on This PC`**, **`⬇ 2nd-PC Setup (.bat)`**, **`⬇ Mac/Linux (.sh)`**, and **`📋 Copy Cmd`** with a curated VRAM-labeled coding model picker (no manual terminal commands needed).
 - **Startup Context & Unused MCP Bloat Auditor (`🧹 Audit` / Shortcut `A` / `node cli/turbo.mjs audit`)**: Audits exact fixed tokens eaten on every turn by `CLAUDE.md`, skills, agents, commands, and MCP servers, tallies 30-day MCP calls from local logs to flag `[Unused 30d]` servers, gives ranked non-destructive cleanup recommendations, and copies a tailored `/compact focus` command — 100% offline across Windows, macOS, and Linux.
 - **Live Prompt-Cache TTL Countdown, Cold-Break Cost & Thinking Tokens**: Tracks real `5m` / `1h` ephemeral cache TTLs with a live ticking **`🔥 Cache Warm · 3m 45s left`** countdown in the Dashboard, Mini-HUD, and terminal `statusLine`, tracks 30-day cold-break rewrite costs, and breaks out `thinking_tokens` across windows and expandable session details.
 - **1-Click Push Commands to the Claude App**: Click any command chip (`/clear`, `/compact`, `/plan-first`, `/smart-debug`, `/audit-diff`, `/handoff`, `/turbo-stats`) to bring Claude Desktop to the front and paste it directly into your prompt box (or send via SEP-1865 `ui/message` inside the embedded MCP App), with rich hover descriptions, `Paste Only` / `Auto-Send ↵` toggle, strict 7-command allowlist, and mandatory confirmation before `/clear`.
@@ -56,6 +56,10 @@ Toggle each workflow individually and tune thresholds live from the UI:
 ---
 
 ## 📸 Feature Gallery
+
+### 1-Click Local / LAN LLM Offload Worker Setup (`🖥️ Local LLM` / Shortcut `O`)
+Turn this PC or a second GPU computer on your LAN into a **0-Claude-token** Ollama or LM Studio offload worker with 1-click setup buttons (**`⚡ Auto-Install on This PC`**, downloadable **`⬇ 2nd-PC Setup (.bat)`** / **`⬇ Mac/Linux (.sh)`**, and **`📋 Copy Cmd`**), curated VRAM-labeled coding models, live connection testing, and strict LAN-only + Secret Guard protection.
+![Local / LAN LLM Offload Worker Setup](assets/feature-local-llm.png)
 
 ### Startup Context & Unused MCP Bloat Auditor (`🧹 Audit` / Shortcut `A`)
 Measure exact fixed tokens loaded on every turn across `CLAUDE.md`, skills, agents, and MCP servers, spot `[Unused 30d]` MCP servers from real local transcript calls, and copy a tailored `/compact focus` command — 100% read-only.
@@ -116,7 +120,7 @@ Run `node cli/turbo.mjs benchmark` on any repo to measure your own savings acros
 ## 🚀 Quick Start
 
 ### Option 1 — One-Click Installer (Recommended)
-Download **`claude-turbo-v1.7.0.zip`** from the [Releases page](https://github.com/grittan/claude-turbo/releases), extract it anywhere you'd like to keep it, and run:
+Download **`claude-turbo-v1.7.1.zip`** from the [Releases page](https://github.com/grittan/claude-turbo/releases), extract it anywhere you'd like to keep it, and run:
 
 - **Windows**: Double-click **`install.bat`** *(checks Node.js 18+, installs globally for Claude Code + Claude Desktop, runs health check, optionally adds Desktop shortcuts, and launches the live dashboard)*.
 - **macOS / Linux**:
@@ -147,9 +151,10 @@ node cli/turbo.mjs ui --open                    # Open live web dashboard (http:
    - With **`🌐 Auto-Open in Claude`** enabled (default ON in Controls), new sessions automatically open **`http://127.0.0.1:4319`** inside Claude's built-in Browser / Preview pane (`preview_start "claude-turbo"`).
    - You can also open or refocus it anytime by typing **`/turbo-browser`**, pressing **`Ctrl+Shift+B`** (`Cmd+Shift+B` on macOS) and opening `http://127.0.0.1:4319` (or `http://127.0.0.1:4319/?mini=1`), or picking **`+`** → **`Add from code-lens`** → **`🌐 Open Claude Turbo in Claude's Built-in Browser`**.
 3. **In Claude Desktop's Chat Tab (Clickable `+` Menu + Inline Embedded MCP App)**
-   - Click the **`+`** button next to the message box → **`Add from code-lens`** and pick any of the **8 built-in shortcuts**:
+   - Click the **`+`** button next to the message box → **`Add from code-lens`** and pick any of the **9 built-in shortcuts**:
      - **`🌐 Open Claude Turbo in Claude's Built-in Browser`** — opens `http://127.0.0.1:4319` inside Claude's browser/preview pane.
      - **`⚡ Open Claude Turbo Dashboard`** — embeds the full live interactive cockpit right inside your chat (click **`Pin PiP`** to float it over your chat, **`Mini`** for a single-row HUD, or **`Fullscreen`**).
+     - **`🖥️ Offload Heavy Read/Draft to Local/LAN LLM`** — summarize bulky files, diagnose logs, or draft boilerplate via your local/LAN Ollama or LM Studio worker for 0 Claude tokens.
      - **`🧹 Audit Startup Context & Unused MCP Bloat`** — inspect fixed per-turn tokens & unused 30d MCP servers.
      - **`📊 Quick Token Stats & Quota Left`** / **`🎛️ Switch Mode`** / **`⚡ Find & Read Symbol (1-Turn)`** / **`🤖 Run Smart Workflow`** / **`🔍 Trace Refactor Impact Map`**.
 4. **In Claude Code CLI (`/` Commands)**
@@ -158,6 +163,7 @@ node cli/turbo.mjs ui --open                    # Open live web dashboard (http:
 ### Useful Commands
 ```bash
 node cli/turbo.mjs ui --open          # Open live SSE web dashboard (http://127.0.0.1:4319)
+node cli/turbo.mjs llm setup          # Generate a 1-click 2nd-PC Ollama worker installer (.bat / .sh)
 node cli/turbo.mjs llm status         # Check local/LAN Ollama or LM Studio worker & installed models
 node cli/turbo.mjs llm config --url http://192.168.1.50:11434 --model qwen2.5-coder:14b --enable
 node cli/turbo.mjs stats              # Print usage, Prompt-Cache TTL, burn forecast & tokens saved
