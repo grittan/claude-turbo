@@ -17,7 +17,7 @@ import {
   updateSettingsAction,
 } from "../lib/dashboard-actions.mjs";
 import { runDoctorChecks } from "../lib/doctor.mjs";
-import { probeLocalLlm } from "../lib/local-llm.mjs";
+import { probeLocalLlm, runLocalOffload } from "../lib/local-llm.mjs";
 import {
   RECOMMENDED_OLLAMA_MODELS,
   generateLanFirewallBat,
@@ -177,7 +177,7 @@ export function startDashboardServer(options = {}) {
         sendJson(res, 200, {
           ok: true,
           service: "claude-turbo-ui",
-          version: "1.7.5",
+          version: "1.8.0",
           port: actualPort,
         });
         return;
@@ -351,6 +351,50 @@ export function startDashboardServer(options = {}) {
           allowRemote: Boolean(body.allowRemote),
         });
         sendJson(res, 200, probe);
+        return;
+      }
+
+      if (req.method === "POST" && url.pathname === "/api/local-llm/offload") {
+        const body = await readJsonBody(req);
+        const task = String(body.task || "ask");
+        const prompt = String(body.prompt || "").trim();
+        const files = Array.isArray(body.files)
+          ? body.files.map((s) => String(s || "").trim()).filter(Boolean)
+          : typeof body.files === "string"
+            ? body.files
+                .split(/[\r\n,]+/)
+                .map((s) => s.trim())
+                .filter(Boolean)
+            : [];
+        if (!prompt && files.length === 0 && task !== "analyze_log") {
+          sendJson(res, 400, { ok: false, error: "Enter a prompt or file path to offload." });
+          return;
+        }
+        if (body.demo) {
+          sendJson(res, 200, {
+            ok: true,
+            demo: true,
+            provider: "ollama",
+            model: "qwen2.5-coder:14b",
+            latencyMs: 2400,
+            savedClaudeTokens: 4820,
+            text: "[Local LLM Demo Preview (ollama:qwen2.5-coder:14b, 2.4s) — saved ~4,820 Claude tokens]\n- Summarized input files locally without spending any Claude tokens.\n- Ready to copy this compact brief straight into your Claude conversation.",
+          });
+          return;
+        }
+        try {
+          const result = await runLocalOffload({
+            task,
+            prompt,
+            files,
+            logFile: body.logFile ? String(body.logFile).trim() : undefined,
+            model: body.model ? String(body.model).trim() : undefined,
+          });
+          if (result.ok) broadcastSnapshot();
+          sendJson(res, 200, result);
+        } catch (err) {
+          sendJson(res, 400, { ok: false, error: err.message });
+        }
         return;
       }
 

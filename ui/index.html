@@ -231,7 +231,7 @@
 
     /* Grids */
     .hero-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 15px; }
-    .kpi-grid { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 13px; }
+    .kpi-grid { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 13px; }
     .viz-grid { display: grid; grid-template-columns: 1.55fr 1fr; gap: 15px; }
     .bottom-grid { display: grid; grid-template-columns: 1.25fr 1fr; gap: 15px; margin-top: 15px; }
     .hidden-section { display: none !important; }
@@ -620,6 +620,7 @@
         <span class="mini-stat"><span class="lbl">5h</span><strong id="mini5h">—</strong></span>
         <span class="mini-stat"><span class="lbl">7d</span><strong id="mini7d">—</strong></span>
         <span class="mini-stat"><span class="lbl">Saved</span><strong style="color:#c4b5fd;" id="miniSaved">—</strong></span>
+        <span class="mini-stat"><span class="lbl">LLM</span><strong style="color:#34d399;" id="miniLlmSaved">0</strong></span>
       </div>
       <div style="display:flex;align-items:center;gap:6px;">
         <button id="miniRefreshBtn" type="button" style="padding:4px 9px;font-size:11.5px;" data-tip-title="Refresh Mini-HUD" data-tip="Pull the latest token usage and remaining quota right now.">Refresh</button>
@@ -633,7 +634,7 @@
         <div>
           <div class="brand-row">
             <h1>claude-turbo</h1>
-            <span class="ver-pill">v1.7</span>
+            <span class="ver-pill">v1.8</span>
             <span class="grade-pill" id="effGradePill" data-tip-title="Efficiency Score" data-tip="Live score (0-100) combining Prompt Cache Reuse, Haiku Subagent Routing, Active Shields, and Context Hygiene.">A+ · 96/100</span>
           </div>
           <p>Live Token Usage, Remaining Quota, Burn Forecast &amp; Efficiency Cockpit</p>
@@ -650,7 +651,8 @@
         </select>
         <button id="optimizeBtn" type="button" class="accent-soft" data-tip-title="Local Prompt Optimizer &amp; Secret Check (P)" data-tip="Trim filler, recommend the cheapest smart model (Haiku/Sonnet/Opus), and scan for accidental API keys 100% locally before sending to Claude. Shortcut: P">✨ Optimize</button>
         <button id="auditBtn" type="button" data-tip-title="Startup Context &amp; Unused MCP Auditor (A)" data-tip="Audits fixed tokens loaded on EVERY turn by CLAUDE.md, skills, agents, and MCP servers with 0 calls in the last 30 days. 100% read-only. Shortcut: A">🧹 Audit</button>
-        <button id="localLlmBtn" type="button" data-tip-title="Local / LAN LLM Offload Worker (O)" data-tip="Connect a local or second-computer Ollama / LM Studio GPU so Claude can offload bulky file summaries, log triage, and boilerplate drafting for 0 Claude tokens. Shortcut: O">🖥️ Local LLM</button>
+        <button id="offloadBtn" type="button" class="accent-soft" data-tip-title="Offload Task to Local / LAN LLM (F)" data-tip="Run heavy file summaries, saved-log triage, code/test drafts, or quick coding questions on your Local/LAN GPU LLM for 0 Claude tokens — then copy the compact brief straight into Claude. Shortcut: F">🚀 Offload</button>
+        <button id="localLlmBtn" type="button" data-tip-title="Local / LAN LLM Worker Settings (O)" data-tip="Connect or install Ollama / LM Studio on this PC or a second GPU computer on your LAN, test models, and enable LAN sharing. Shortcut: O">🖥️ Local LLM</button>
         <button id="budgetBtn" type="button" data-tip-title="Custom Quota Limits (L)" data-tip="Set custom 5-hour token limits, 7-day limits, monthly USD budget, and context window size. Shortcut: L">Limits</button>
         <button id="doctorBtn" type="button" data-tip-title="Run Setup Health Check" data-tip="Verify hooks, MCP server (code-lens), Claude Desktop MCP App + menu prompts, and live statusLine right inside the UI.">Health</button>
         <button id="guideBtn" type="button" data-tip-title="Quick Guide &amp; Shortcuts (?)" data-tip="Plain-English guide to using Claude Turbo inside Claude Desktop, switching modes, and keyboard shortcuts. Shortcut: ?">Guide</button>
@@ -866,6 +868,11 @@
           <div class="kpi-value" style="color: var(--violet);" id="kpiSaved">0</div>
           <div class="kpi-sub" id="kpiSavedSub">Est. $0.00 saved</div>
         </div>
+        <div class="card" id="kpiLlmCard" style="cursor:pointer;" data-tip-title="Claude Tokens Saved with Local / LAN LLM" data-tip="Exact Claude tokens saved by offloading bulky file reads, logs, and drafts to your Local/LAN GPU LLM (0 Claude tokens spent). Click to open the Offload Workbench.">
+          <div class="card-label">Tokens Saved with Local LLM</div>
+          <div class="kpi-value" style="color: var(--green);" id="kpiLlmSaved">0</div>
+          <div class="kpi-sub" id="kpiLlmSavedSub">0 offloads · Click to offload</div>
+        </div>
       </div>
 
       <!-- CHARTS + MODEL/PROJECT BREAKDOWN -->
@@ -1007,7 +1014,7 @@
 
     <div class="footer-bar">
       <span>🔒 100% local &amp; private — zero prompts, code, or usage metrics ever leave your computer.</span>
-      <span>Shortcuts: <strong>P</strong> Optimize · <strong>A</strong> Bloat Audit · <strong>O</strong> Local LLM · <strong>R</strong> Refresh · <strong>D</strong> Demo · <strong>M</strong> Mini · <strong>T</strong> Theme · <strong>L</strong> Limits · <strong>?</strong> Guide</span>
+      <span>Shortcuts: <strong>F</strong> Offload · <strong>O</strong> Local LLM · <strong>P</strong> Optimize · <strong>A</strong> Audit · <strong>R</strong> Refresh · <strong>D</strong> Demo · <strong>M</strong> Mini · <strong>T</strong> Theme · <strong>L</strong> Limits · <strong>?</strong> Guide</span>
     </div>
   </div>
 
@@ -1143,7 +1150,8 @@
       <div class="guide-block" style="margin-bottom:11px;padding:10px 12px;">
         <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;margin-bottom:7px;">
           <strong style="font-size:12px;color:#38bdf8;">⚡ 1-Click Ollama Worker Setup (No Manual Commands)</strong>
-          <select id="llmSetupModelSelect" style="padding:3px 7px;font-size:11px;background:var(--bg);" data-tip-title="Pick Coding Model by GPU VRAM" data-tip="7B fits 8 GB VRAM, 14B fits 12-16 GB VRAM (recommended), 32B / 30B MoE fits 24+ GB VRAM.">
+          <select id="llmSetupModelSelect" style="padding:3px 7px;font-size:11px;background:var(--bg);" data-tip-title="Pick Coding Model by GPU VRAM" data-tip="3B fits 4-6 GB VRAM (ultra fast), 7B fits 8 GB VRAM, 14B fits 12-16 GB VRAM, 32B / 30B MoE fits 24+ GB VRAM.">
+            <option value="qwen2.5-coder:3b">qwen2.5-coder:3b (~1.9 GB · 4-6GB VRAM)</option>
             <option value="qwen2.5-coder:7b">qwen2.5-coder:7b (~4.7 GB · 8GB VRAM)</option>
             <option value="qwen2.5-coder:14b" selected>qwen2.5-coder:14b (~9 GB · 12-16GB VRAM)</option>
             <option value="qwen2.5-coder:32b">qwen2.5-coder:32b (~19 GB · 24GB VRAM)</option>
@@ -1198,8 +1206,63 @@
       </div>
       <div id="llmProbeBox" style="display:none;margin-bottom:10px;"></div>
       <div class="modal-actions">
+        <button type="button" id="llmOpenOffloadBtn" class="accent-soft" style="margin-right:auto;" data-tip-title="Open Offload Workbench (F)" data-tip="Jump straight to offloading file summaries, logs, or boilerplate drafts to this worker.">🚀 Open Offload</button>
         <button type="button" id="cancelLlmBtn">Close</button>
         <button type="button" class="primary" id="saveLlmBtn">Save Worker</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Offload Workbench Modal (Run tasks on Local/LAN LLM for 0 Claude tokens!) -->
+  <div class="modal-backdrop" id="offloadModal">
+    <div class="modal" style="max-width: 630px;">
+      <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;margin-bottom:8px;">
+        <h2 style="margin:0;">🚀 Offload to Local / LAN LLM</h2>
+        <span class="badge cyan" id="offloadWorkerBadge">0 Claude Tokens</span>
+      </div>
+      <p style="font-size:12px;color:var(--muted);margin-bottom:10px;">
+        Run heavy file summaries, log triage, or boilerplate/test drafts directly on your Local/LAN GPU worker for <strong>0 Claude tokens</strong> (Secret Guard stays active), then copy the crisp brief into Claude.
+      </p>
+
+      <div class="tabs" id="offloadTaskTabs" style="margin-bottom:10px;width:fit-content;">
+        <button type="button" class="tab-btn active" data-task="summarize_files" data-tip-title="Summarize Files (90–98% Tokens Saved)" data-tip="Reads up to 8 local files directly and returns a tiny brief from your LAN GPU without putting raw file text into Claude's context.">📄 Summarize Files</button>
+        <button type="button" class="tab-btn" data-task="analyze_log" data-tip-title="Analyze Saved Command Log" data-tip="Diagnoses the newest truncated command log in ~/.claude-turbo/logs/ (or a named log file) on your local LLM.">🧾 Analyze Log</button>
+        <button type="button" class="tab-btn" data-task="draft" data-tip-title="Draft Code, Tests or Boilerplate" data-tip="Generates unit tests, docstrings, type definitions, or commit messages on your local GPU for $0.">✍️ Draft Code/Tests</button>
+        <button type="button" class="tab-btn" data-task="ask" data-tip-title="Quick Question on Local LLM" data-tip="Ask your local/LAN coding model anything without spending Claude quota.">💬 Ask Local LLM</button>
+      </div>
+
+      <div class="field" id="offloadFilesField">
+        <label>File Path(s) to Summarize (one per line or comma-separated — .env / keys blocked by Secret Guard)</label>
+        <textarea id="offloadFilesIn" class="opt-textarea" style="min-height:54px;margin-bottom:0;" placeholder="C:\path\to\big-file.ts&#10;C:\path\to\another-file.mjs"></textarea>
+      </div>
+
+      <div class="field" id="offloadLogField" style="display:none;">
+        <label>Saved Log Filename in ~/.claude-turbo/logs/ (leave blank for newest log)</label>
+        <input type="text" id="offloadLogIn" placeholder="Leave blank for most recent saved log…" />
+      </div>
+
+      <div class="field">
+        <label id="offloadPromptLabel">What should your Local LLM extract or produce? (Ctrl+Enter to run)</label>
+        <textarea id="offloadPromptIn" class="opt-textarea" style="min-height:80px;margin-bottom:0;" placeholder="e.g. Summarize exports, key functions, and any potential bugs in 5 short bullets…"></textarea>
+      </div>
+
+      <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;margin-bottom:10px;flex-wrap:wrap;">
+        <div style="display:flex;gap:6px;">
+          <button type="button" id="offloadSampleBtn" style="font-size:11.5px;">Try Sample</button>
+          <button type="button" id="offloadSettingsBtn" style="font-size:11.5px;">⚙ Worker Settings</button>
+        </div>
+        <button type="button" id="offloadRunBtn" class="primary">🚀 Run on Local LLM (0 Claude Tokens)</button>
+      </div>
+
+      <div id="offloadResultBox" style="display:none;">
+        <div style="display:flex;flex-wrap:wrap;gap:6px;margin-bottom:7px;" id="offloadBadges"></div>
+        <pre class="opt-out" id="offloadOutput" style="max-height:220px;white-space:pre-wrap;"></pre>
+      </div>
+
+      <div class="modal-actions">
+        <button type="button" id="offloadCopyBtn" style="display:none;">📋 Copy Result</button>
+        <button type="button" id="offloadCopyClaudeBtn" class="accent-soft" style="display:none;" data-tip-title="Copy Ready-to-Paste Brief for Claude" data-tip="Copies a compact context brief formatted to paste straight into Claude (or sends directly in Claude Desktop MCP App).">📨 Copy Brief for Claude</button>
+        <button type="button" id="closeOffloadBtn">Close</button>
       </div>
     </div>
   </div>
@@ -1229,7 +1292,7 @@
   </div>
 
   <script>
-    const UI_VERSION = "1.7.5";
+    const UI_VERSION = "1.8.0";
     const CIRC = 2 * Math.PI * 44;
     const IS_MCP_APP = window.parent && window.parent !== window;
     let state = {
@@ -1664,6 +1727,7 @@
       document.getElementById("mini5h").textContent = `${Math.round(q5.remainingPercent)}% (${q5.estTurnsLeft != null ? `~${q5.estTurnsLeft}t` : "left"})`;
       document.getElementById("mini7d").textContent = `${Math.round(q7.remainingPercent)}% left`;
       document.getElementById("miniSaved").textContent = fmtTok(snap.savings?.totalSavedTokens || 0);
+      document.getElementById("miniLlmSaved").textContent = fmtTok(snap.savings?.byKind?.local_llm_offload?.savedTokens || 0);
     }
 
     function renderWindowKpis(snap) {
@@ -1683,6 +1747,16 @@
       document.getElementById("kpiSavedSub").textContent =
         `Est. ${fmtUsd(sav.estimatedUsdSaved)} saved` +
         (sav.extraTurnsUnlocked ? ` · ~${sav.extraTurnsUnlocked} extra turns` : " across all sessions");
+
+      const llmSav = sav.byKind?.local_llm_offload || { count: 0, savedTokens: 0 };
+      const llmTok = Number(llmSav.savedTokens) || 0;
+      const llmCnt = Number(llmSav.count) || 0;
+      const llmUsd = (llmTok / 1e6) * 3.0;
+      document.getElementById("kpiLlmSaved").textContent = fmtTok(llmTok);
+      document.getElementById("kpiLlmSavedSub").textContent =
+        llmCnt > 0
+          ? `${llmCnt} offload${llmCnt === 1 ? "" : "s"} · Est. ${fmtUsd(llmUsd)} saved · Click to run`
+          : (snap.config?.localLlm?.enabled ? "Ready · Click to run 0-token offload" : "Click to set up Local/LAN LLM");
 
       const total = Math.max(1, w.totalTokens);
       const segments = [
@@ -2570,6 +2644,171 @@
     document.getElementById("localLlmBtn").addEventListener("click", openLocalLlmModal);
     document.getElementById("cancelLlmBtn").addEventListener("click", () => localLlmModal.classList.remove("open"));
     document.getElementById("llmTestBtn").addEventListener("click", testLocalLlmConnection);
+    document.getElementById("llmOpenOffloadBtn").addEventListener("click", () => {
+      localLlmModal.classList.remove("open");
+      openOffloadModal();
+    });
+
+    // Offload Workbench Modal (1-Click Offload to Local/LAN LLM for 0 Claude tokens!)
+    const offloadModal = document.getElementById("offloadModal");
+    let offloadTask = "summarize_files";
+    let lastOffloadText = "";
+
+    function setOffloadTask(task) {
+      offloadTask = task;
+      document.querySelectorAll("#offloadTaskTabs .tab-btn").forEach((b) => b.classList.toggle("active", b.dataset.task === task));
+      document.getElementById("offloadFilesField").style.display = task === "summarize_files" ? "block" : "none";
+      document.getElementById("offloadLogField").style.display = task === "analyze_log" ? "block" : "none";
+      const lbl = document.getElementById("offloadPromptLabel");
+      const inp = document.getElementById("offloadPromptIn");
+      if (task === "summarize_files") {
+        lbl.textContent = "What should your Local LLM extract from those file(s)? (Ctrl+Enter to run)";
+        inp.placeholder = "e.g. Summarize exports, architecture, and any edge cases in 5 crisp bullets…";
+      } else if (task === "analyze_log") {
+        lbl.textContent = "Question about the saved command log (optional — leave blank for root-cause summary)";
+        inp.placeholder = "e.g. What is the root cause of the failing tests and which file/line failed?";
+      } else if (task === "draft") {
+        lbl.textContent = "Describe the code, unit tests, or boilerplate to draft on your Local LLM";
+        inp.placeholder = "e.g. Write 4 Node test cases for validateEmail(str) covering valid, empty, missing @, and unicode.";
+      } else {
+        lbl.textContent = "Ask your Local / LAN coding model anything (0 Claude tokens)";
+        inp.placeholder = "e.g. Explain how to debounce an async search input in TypeScript without memory leaks.";
+      }
+    }
+
+    function openOffloadModal() {
+      const l = state.snapshot?.config?.localLlm || {};
+      const badge = document.getElementById("offloadWorkerBadge");
+      if (state.demoMode) {
+        badge.className = "badge green";
+        badge.textContent = "Demo · qwen2.5-coder:14b";
+      } else if (l.enabled) {
+        badge.className = "badge green";
+        badge.textContent = `${l.model || "local"} · 0 Claude tok`;
+      } else {
+        badge.className = "badge amber";
+        badge.textContent = "Worker Disabled — Click ⚙ Settings";
+      }
+      setOffloadTask(offloadTask);
+      offloadModal.classList.add("open");
+      setTimeout(() => {
+        const focusEl = offloadTask === "summarize_files" ? document.getElementById("offloadFilesIn") : document.getElementById("offloadPromptIn");
+        focusEl?.focus();
+      }, 50);
+    }
+
+    async function runOffloadFromUi() {
+      const prompt = document.getElementById("offloadPromptIn").value.trim();
+      const filesRaw = document.getElementById("offloadFilesIn").value.trim();
+      const files = filesRaw ? filesRaw.split(/[\r\n,]+/).map((s) => s.trim()).filter(Boolean) : [];
+      const logFile = document.getElementById("offloadLogIn").value.trim();
+      if (offloadTask === "summarize_files" && files.length === 0) {
+        showToast("Enter at least one file path to summarize (or switch to Ask / Draft tab)");
+        return;
+      }
+      if (offloadTask !== "analyze_log" && !prompt && files.length === 0) {
+        showToast("Enter a prompt first");
+        return;
+      }
+
+      const btn = document.getElementById("offloadRunBtn");
+      const box = document.getElementById("offloadResultBox");
+      const badges = document.getElementById("offloadBadges");
+      const outEl = document.getElementById("offloadOutput");
+      btn.disabled = true;
+      btn.textContent = "Running on Local LLM…";
+      box.style.display = "block";
+      badges.innerHTML = `<span class="badge cyan">⏳ Sending to Local/LAN GPU… (0 Claude tokens)</span>`;
+      outEl.textContent = "Waiting for local worker response…";
+      document.getElementById("offloadCopyBtn").style.display = "none";
+      document.getElementById("offloadCopyClaudeBtn").style.display = "none";
+
+      try {
+        let res;
+        const payload = {
+          task: offloadTask,
+          prompt: prompt || (offloadTask === "analyze_log" ? "Diagnose the root cause and failing lines concisely." : "Summarize key exports and logic concisely."),
+          files: offloadTask === "summarize_files" ? files : undefined,
+          logFile: offloadTask === "analyze_log" && logFile ? logFile : undefined,
+          demo: state.demoMode,
+        };
+        if (IS_MCP_APP) {
+          const mcpRes = await mcpCallTool("local_offload", payload);
+          res = typeof mcpRes === "string" ? { ok: true, text: mcpRes } : mcpRes;
+        } else {
+          const r = await fetch("/api/local-llm/offload", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify(payload),
+          });
+          res = await r.json();
+          if (!r.ok && !res.text) throw new Error(res.error || "Offload failed");
+        }
+        lastOffloadText = res.text || res.error || "";
+        if (res.ok) {
+          const sec = res.latencyMs ? `${(res.latencyMs / 1000).toFixed(1)}s` : "done";
+          const saved = res.savedClaudeTokens > 0 ? `~${res.savedClaudeTokens.toLocaleString()} Claude tokens saved` : "0 Claude tokens spent";
+          badges.innerHTML = [
+            `<span class="badge green">✓ Completed in ${esc(sec)}</span>`,
+            `<span class="badge violet">⚡ ${esc(saved)}</span>`,
+            res.model ? `<span class="badge cyan">${esc(res.model)}</span>` : "",
+          ].join("");
+          outEl.textContent = lastOffloadText;
+          document.getElementById("offloadCopyBtn").style.display = "inline-block";
+          const claudeBtn = document.getElementById("offloadCopyClaudeBtn");
+          claudeBtn.style.display = "inline-block";
+          claudeBtn.textContent = IS_MCP_APP ? "📨 Send Brief to Claude" : "📨 Copy Brief for Claude";
+          showToast(`Offload complete (${sec}) — ${saved}!`);
+          if (!state.demoMode) fetchData();
+        } else {
+          badges.innerHTML = `<span class="badge amber">⚠ Worker Notice</span>`;
+          outEl.textContent = lastOffloadText || "Local LLM worker is offline or disabled. Open ⚙ Worker Settings to configure.";
+        }
+      } catch (err) {
+        badges.innerHTML = `<span class="badge red">Error</span>`;
+        outEl.textContent = err.message;
+      } finally {
+        btn.disabled = false;
+        btn.textContent = "🚀 Run on Local LLM (0 Claude Tokens)";
+      }
+    }
+
+    document.getElementById("offloadBtn").addEventListener("click", openOffloadModal);
+    document.getElementById("kpiLlmCard").addEventListener("click", openOffloadModal);
+    document.getElementById("closeOffloadBtn").addEventListener("click", () => offloadModal.classList.remove("open"));
+    document.getElementById("offloadSettingsBtn").addEventListener("click", () => {
+      offloadModal.classList.remove("open");
+      openLocalLlmModal();
+    });
+    document.getElementById("offloadTaskTabs").addEventListener("click", (e) => {
+      const b = e.target.closest(".tab-btn");
+      if (b?.dataset.task) setOffloadTask(b.dataset.task);
+    });
+    document.getElementById("offloadSampleBtn").addEventListener("click", () => {
+      setOffloadTask("draft");
+      document.getElementById("offloadPromptIn").value = "Write a clean zero-dependency JavaScript retryWithBackoff(fn, maxRetries) helper with JSDoc and 2 tiny usage examples.";
+    });
+    document.getElementById("offloadRunBtn").addEventListener("click", runOffloadFromUi);
+    document.getElementById("offloadPromptIn").addEventListener("keydown", (e) => {
+      if ((e.ctrlKey || e.metaKey) && e.key === "Enter") runOffloadFromUi();
+    });
+    document.getElementById("offloadCopyBtn").addEventListener("click", async () => {
+      const ok = await copyText(lastOffloadText);
+      showToast(ok ? "Copied Local LLM output!" : "Copy blocked in sandbox");
+    });
+    document.getElementById("offloadCopyClaudeBtn").addEventListener("click", async () => {
+      const wrapped = `Local LLM offload brief (0 Claude tokens spent):\n\n${lastOffloadText}`;
+      if (IS_MCP_APP && state.mcpReady) {
+        try {
+          await mcpSendRequest("ui/message", { role: "user", content: [{ type: "text", text: wrapped }] });
+          offloadModal.classList.remove("open");
+          showToast("Sent compact brief directly into Claude!");
+          return;
+        } catch {}
+      }
+      const ok = await copyText(wrapped);
+      showToast(ok ? "Copied Claude-ready brief — paste into Claude!" : "Copy blocked in sandbox");
+    });
 
     // 1-Click Ollama Worker Setup Buttons (This PC auto-install + 2nd-PC downloadable .bat/.sh + Copy Cmd)
     let llmInstallPoller = null;
@@ -2713,6 +2952,7 @@
         guideModal.classList.remove("open");
         optModal.classList.remove("open");
         localLlmModal.classList.remove("open");
+        offloadModal.classList.remove("open");
         clearConfirmModal.classList.remove("open");
         return;
       }
@@ -2721,6 +2961,7 @@
       const k = e.key.toLowerCase();
       if (k === "p") { optModal.classList.add("open"); setTimeout(() => optInput.focus(), 50); }
       else if (k === "a") runUiAudit();
+      else if (k === "f") openOffloadModal();
       else if (k === "o") openLocalLlmModal();
       else if (k === "r") { fetchData(); showToast("Refreshed"); }
       else if (k === "d") { state.demoMode = !state.demoMode; fetchData(); }
@@ -2864,7 +3105,7 @@
         try {
           const initRes = await mcpSendRequest("ui/initialize", {
             protocolVersion: "2026-01-26",
-            appInfo: { name: "claude-turbo", version: "1.7.5" },
+            appInfo: { name: "claude-turbo", version: "1.8.0" },
             appCapabilities: {
               availableDisplayModes: ["inline", "fullscreen", "pip"],
             },

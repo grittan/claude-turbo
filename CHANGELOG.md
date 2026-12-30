@@ -2,6 +2,20 @@
 
 All notable changes to **claude-turbo** are documented in this file.
 
+## [1.8.0] — 2026-12-30
+
+### Added
+- **🚀 1-Click `Offload` Button & Interactive Offload Workbench (`ui/index.html`, `ui/server.mjs` `POST /api/local-llm/offload`, Shortcut `F`)**:
+  - Added a dedicated **`🚀 Offload`** button right in the Dashboard's top bar (and inside **`🖥️ Local LLM`**) so you can offload tasks straight to your Local/LAN GPU LLM for **0 Claude tokens** without leaving the cockpit:
+    - **📄 Summarize Files**: Paste file path(s) + question — reads locally (enforcing **Secret Guard**), summarizes on your LAN GPU, logs exact Claude tokens saved live via SSE, and returns a tiny brief.
+    - **🧾 Analyze Saved Log**: Diagnoses the newest truncated command log in `~/.claude-turbo/logs/` on your local GPU.
+    - **✍️ Draft Code / Tests** & **💬 Ask Local LLM**: Drafts unit tests, boilerplate, or answers coding questions for \$0.
+    - **1-Click Copy / Send to Claude**: Click **`📋 Copy Result`** or **`📨 Copy Brief for Claude`** (or **`📨 Send Brief to Claude`** via SEP-1865 `ui/message` inside Claude Desktop's MCP App!).
+  - **Dedicated `Tokens Saved with Local LLM` KPI Card & Mini-HUD Counter**: Live emerald KPI tile (and Mini-HUD `LLM` counter) showing exact Claude tokens saved, offload call count, and estimated USD saved by your Local/LAN GPU — updates live over SSE and opens the **`🚀 Offload`** workbench on click.
+  - Added **`qwen2.5-coder:3b` (~1.9 GB · 4–6 GB VRAM — Ultra Fast)** to the curated coding model picker so 6 GB GPUs (e.g. RTX 2060) run 100% in VRAM at 80+ tok/s.
+
+---
+
 ## [1.7.5] — 2026-12-30
 
 ### Fixed

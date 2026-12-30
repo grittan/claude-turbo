@@ -8,10 +8,10 @@ Pure Node.js (`>=18`) — works natively on **Windows, macOS, and Linux** with n
 
 ---
 
-## ✨ Everything `claude-turbo` Does (v1.7)
+## ✨ Everything `claude-turbo` Does (v1.8)
 
-### 1. User-Friendly Live Cockpit, Local/LAN LLM Offloading, Built-In Browser & Bloat Auditor
-- **🖥️ Local & LAN LLM Offload Worker + 1-Click Setup Buttons (`🖥️ Local LLM` / Shortcut `O` / `node cli/turbo.mjs llm`)**: Connect Ollama (`:11434`) or LM Studio (`:1234`) on this PC or a second GPU computer on your LAN so Claude offloads bulky multi-file summaries, log triage, and boilerplate/test drafts via `code-lens` `local_offload` for **0 Claude tokens** (SSRF-safe LAN-only + Secret Guard enforced + live offloaded-token ROI tracking). Includes **1-click setup buttons** right inside the modal: **`⚡ Auto-Install on This PC`**, **`⬇ 2nd-PC Setup (.bat)`**, **`⬇ Mac/Linux (.sh)`**, and **`📋 Copy Cmd`** with a curated VRAM-labeled coding model picker (no manual terminal commands needed).
+### 1. User-Friendly Live Cockpit, 1-Click Offload Workbench, Built-In Browser & Bloat Auditor
+- **🚀 1-Click Offload Workbench + Local/LAN LLM Worker (`🚀 Offload` / Shortcut `F`, `🖥️ Local LLM` / Shortcut `O`, `node cli/turbo.mjs llm`)**: Click **`🚀 Offload`** right on the Dashboard toolbar to summarize bulky files, diagnose saved command logs, draft code/tests, or ask coding questions directly on your Local/LAN Ollama (`:11434`) or LM Studio (`:1234`) GPU for **0 Claude tokens** — then copy or send the compact brief straight into Claude (SSRF-safe LAN-only + Secret Guard enforced + live offloaded-token ROI tracking). Includes **1-click setup buttons** right inside `🖥️ Local LLM`: **`⚡ Auto-Install on This PC`**, **`⬇ 2nd-PC Setup (.bat)`**, **`⬇ Mac/Linux (.sh)`**, **`🛡 LAN Firewall (.bat)`**, and **`📋 Copy Cmd`** with a curated VRAM-labeled coding model picker (`3B` for 4–6 GB VRAM up to `32B` for 24 GB VRAM).
 - **Startup Context & Unused MCP Bloat Auditor (`🧹 Audit` / Shortcut `A` / `node cli/turbo.mjs audit`)**: Audits exact fixed tokens eaten on every turn by `CLAUDE.md`, skills, agents, commands, and MCP servers, tallies 30-day MCP calls from local logs to flag `[Unused 30d]` servers, gives ranked non-destructive cleanup recommendations, and copies a tailored `/compact focus` command — 100% offline across Windows, macOS, and Linux.
 - **Live Prompt-Cache TTL Countdown, Cold-Break Cost & Thinking Tokens**: Tracks real `5m` / `1h` ephemeral cache TTLs with a live ticking **`🔥 Cache Warm · 3m 45s left`** countdown in the Dashboard, Mini-HUD, and terminal `statusLine`, tracks 30-day cold-break rewrite costs, and breaks out `thinking_tokens` across windows and expandable session details.
 - **1-Click Push Commands to the Claude App**: Click any command chip (`/clear`, `/compact`, `/plan-first`, `/smart-debug`, `/audit-diff`, `/handoff`, `/turbo-stats`) to bring Claude Desktop to the front and paste it directly into your prompt box (or send via SEP-1865 `ui/message` inside the embedded MCP App), with rich hover descriptions, `Paste Only` / `Auto-Send ↵` toggle, strict 7-command allowlist, and mandatory confirmation before `/clear`.
@@ -120,7 +120,7 @@ Run `node cli/turbo.mjs benchmark` on any repo to measure your own savings acros
 ## 🚀 Quick Start
 
 ### Option 1 — One-Click Installer (Recommended)
-Download **`claude-turbo-v1.7.5.zip`** from the [Releases page](https://github.com/grittan/claude-turbo/releases), extract it anywhere, and run:
+Download **`claude-turbo-v1.8.0.zip`** from the [Releases page](https://github.com/grittan/claude-turbo/releases), extract it anywhere, and run:
 
 - **Windows**: Double-click **`install.bat`** *(auto-detects or offers 1-click `winget` install of Node.js 18+ LTS, **asks where you want to install** — defaults to `%LOCALAPPDATA%\claude-turbo` or press **`B`** to browse for any folder — copies the clean runtime there so you can delete the downloaded zip, installs globally for Claude Code + Claude Desktop, runs health check, optionally adds Desktop shortcuts, and launches the live dashboard)*.
 - **macOS / Linux**:
