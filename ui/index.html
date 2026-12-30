@@ -1229,7 +1229,7 @@
   </div>
 
   <script>
-    const UI_VERSION = "1.7.4";
+    const UI_VERSION = "1.7.5";
     const CIRC = 2 * Math.PI * 44;
     const IS_MCP_APP = window.parent && window.parent !== window;
     let state = {
@@ -2864,7 +2864,7 @@
         try {
           const initRes = await mcpSendRequest("ui/initialize", {
             protocolVersion: "2026-01-26",
-            appInfo: { name: "claude-turbo", version: "1.7.4" },
+            appInfo: { name: "claude-turbo", version: "1.7.5" },
             appCapabilities: {
               availableDisplayModes: ["inline", "fullscreen", "pip"],
             },

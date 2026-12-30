@@ -41,12 +41,13 @@ echo [Optional] Where should Ollama store downloaded LLM models?
 echo   Press Enter for default (%USERPROFILE%\.ollama\models), or enter a path (e.g. D:\OllamaModels):
 set "MODELS_DIR="
 set /p "MODELS_DIR=Models folder [default]: "
-if defined MODELS_DIR (
-  set "MODELS_DIR=!MODELS_DIR:"=!"
-  powershell -NoProfile -Command "[System.Environment]::SetEnvironmentVariable('OLLAMA_MODELS', '!MODELS_DIR!', 'Machine'); [System.Environment]::SetEnvironmentVariable('OLLAMA_MODELS', '!MODELS_DIR!', 'User')"
-  set "OLLAMA_MODELS=!MODELS_DIR!"
-  echo   Models will be saved to: !MODELS_DIR!
-)
+if not defined MODELS_DIR goto SKIP_MODELS_DIR
+set "MODELS_DIR=!MODELS_DIR:"=!"
+if "!MODELS_DIR!"=="" goto SKIP_MODELS_DIR
+powershell -NoProfile -Command "[System.Environment]::SetEnvironmentVariable('OLLAMA_MODELS', '!MODELS_DIR!', 'Machine'); [System.Environment]::SetEnvironmentVariable('OLLAMA_MODELS', '!MODELS_DIR!', 'User')"
+set "OLLAMA_MODELS=!MODELS_DIR!"
+echo   Models will be saved to: !MODELS_DIR!
+:SKIP_MODELS_DIR
 
 echo.
 echo [2/4] Enabling LAN access (OLLAMA_HOST=0.0.0.0:11434) and LocalSubnet-only Firewall (TCP 11434)...

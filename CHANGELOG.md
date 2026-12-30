@@ -2,6 +2,13 @@
 
 All notable changes to **claude-turbo** are documented in this file.
 
+## [1.7.5] — 2026-12-30
+
+### Fixed
+- **Windows Batch Parser Fix (`install.bat`, `scripts/setup-ollama-worker.bat`, `lib/ollama-setup.mjs`)**: Replaced parenthesized `if/else` quote-stripping blocks (`set "VAR=!VAR:"=!"` inside `(...)`) with clean `goto` labels so pressing **Enter** for the default install folder (or entering quoted/custom paths) works 100% reliably on every Windows CMD version instead of leaving `INSTALL_DIR` blank.
+
+---
+
 ## [1.7.4] — 2026-12-30
 
 ### Improved

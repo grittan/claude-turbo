@@ -9,43 +9,42 @@ echo ==========================================================
 echo.
 
 where node >nul 2>&1
-if errorlevel 1 (
-  if exist "%ProgramFiles%\nodejs\node.exe" (
-    set "PATH=%ProgramFiles%\nodejs;%PATH%"
-  ) else if exist "%LOCALAPPDATA%\Programs\nodejs\node.exe" (
-    set "PATH=%LOCALAPPDATA%\Programs\nodejs;%PATH%"
-  )
-)
+if not errorlevel 1 goto CHECK_NODE_VER
+
+if exist "%ProgramFiles%\nodejs\node.exe" set "PATH=%ProgramFiles%\nodejs;%PATH%"
+if exist "%LOCALAPPDATA%\Programs\nodejs\node.exe" set "PATH=%LOCALAPPDATA%\Programs\nodejs;%PATH%"
 
 where node >nul 2>&1
-if errorlevel 1 (
-  echo Node.js ^(v18+^) was not found on this PC.
-  echo.
-  where winget >nul 2>&1
-  if not errorlevel 1 (
-    set "INSTALL_NODE="
-    set /p INSTALL_NODE="Auto-install Node.js LTS now via winget? (Y/N) [Y]: "
-    if "!INSTALL_NODE!"=="" set "INSTALL_NODE=Y"
-    if /I "!INSTALL_NODE!"=="Y" (
-      echo Installing Node.js LTS...
-      winget install --id OpenJS.NodeJS.LTS --exact --accept-source-agreements --accept-package-agreements
-      if exist "%ProgramFiles%\nodejs\node.exe" set "PATH=%ProgramFiles%\nodejs;%PATH%"
-      if exist "%LOCALAPPDATA%\Programs\nodejs\node.exe" set "PATH=%LOCALAPPDATA%\Programs\nodejs;%PATH%"
-    )
-  )
-)
+if not errorlevel 1 goto CHECK_NODE_VER
+
+echo Node.js ^(v18+^) was not found on this PC.
+echo.
+where winget >nul 2>&1
+if errorlevel 1 goto NO_NODE
+
+set "INSTALL_NODE="
+set /p INSTALL_NODE="Auto-install Node.js LTS now via winget? (Y/N) [Y]: "
+if "!INSTALL_NODE!"=="" set "INSTALL_NODE=Y"
+if /I not "!INSTALL_NODE!"=="Y" goto NO_NODE
+
+echo Installing Node.js LTS...
+winget install --id OpenJS.NodeJS.LTS --exact --accept-source-agreements --accept-package-agreements
+if exist "%ProgramFiles%\nodejs\node.exe" set "PATH=%ProgramFiles%\nodejs;%PATH%"
+if exist "%LOCALAPPDATA%\Programs\nodejs\node.exe" set "PATH=%LOCALAPPDATA%\Programs\nodejs;%PATH%"
 
 where node >nul 2>&1
-if errorlevel 1 (
-  echo.
-  echo [ERROR] Node.js ^(v18+^) is required but could not be found in PATH.
-  echo Download Node.js from https://nodejs.org/ then double-click install.bat again.
-  echo.
-  pause
-  exit /b 1
-)
+if not errorlevel 1 goto CHECK_NODE_VER
 
-for /f "tokens=1 delims=v." %%a in ('node -v') do set NODE_MAJOR=%%a
+:NO_NODE
+echo.
+echo [ERROR] Node.js ^(v18+^) is required but could not be found in PATH.
+echo Download Node.js from https://nodejs.org/ then double-click install.bat again.
+echo.
+pause
+exit /b 1
+
+:CHECK_NODE_VER
+for /f "tokens=1 delims=v." %%a in ('node -v') do set "NODE_MAJOR=%%a"
 if !NODE_MAJOR! LSS 18 (
   echo [ERROR] Node.js v18+ is required. Found:
   node -v
@@ -72,31 +71,41 @@ echo.
 set "USER_CHOICE="
 set /p "USER_CHOICE=Install folder [!DEFAULT_DIR!]: "
 
-if "!USER_CHOICE!"=="" (
-  set "INSTALL_DIR=!DEFAULT_DIR!"
-) else if /I "!USER_CHOICE!"=="B" (
-  set "PICKED_DIR="
-  for /f "usebackq delims=" %%I in (`powershell -NoProfile -STA -Command "Add-Type -AssemblyName System.Windows.Forms; $f = New-Object System.Windows.Forms.FolderBrowserDialog; $f.Description = 'Choose where to install Claude Turbo'; $f.ShowNewFolderButton = $true; if ($f.ShowDialog() -eq [System.Windows.Forms.DialogResult]::OK) { Write-Output $f.SelectedPath }"`) do set "PICKED_DIR=%%I"
-  if "!PICKED_DIR!"=="" (
-    echo   Folder picker cancelled.
-    echo.
-    goto CHOOSE_DIR
-  )
-  for %%F in ("!PICKED_DIR!") do set "PICKED_LEAF=%%~nxF"
-  if /I "!PICKED_LEAF!"=="claude-turbo" (
-    set "INSTALL_DIR=!PICKED_DIR!"
-  ) else (
-    set "INSTALL_DIR=!PICKED_DIR!\claude-turbo"
-  )
-) else if "!USER_CHOICE!"=="." (
-  set "INSTALL_DIR=!SRC_DIR!"
+if not defined USER_CHOICE goto USE_DEFAULT
+if "!USER_CHOICE!"=="" goto USE_DEFAULT
+if /I "!USER_CHOICE!"=="B" goto BROWSE_DIR
+if "!USER_CHOICE!"=="." goto USE_SRC
+
+set "INSTALL_DIR=!USER_CHOICE!"
+set "INSTALL_DIR=!INSTALL_DIR:"=!"
+goto CLEAN_DIR
+
+:USE_DEFAULT
+set "INSTALL_DIR=!DEFAULT_DIR!"
+goto CLEAN_DIR
+
+:USE_SRC
+set "INSTALL_DIR=!SRC_DIR!"
+goto CLEAN_DIR
+
+:BROWSE_DIR
+set "PICKED_DIR="
+for /f "usebackq delims=" %%I in (`powershell -NoProfile -STA -Command "Add-Type -AssemblyName System.Windows.Forms; $f = New-Object System.Windows.Forms.FolderBrowserDialog; $f.Description = 'Choose where to install Claude Turbo'; $f.ShowNewFolderButton = $true; if ($f.ShowDialog() -eq [System.Windows.Forms.DialogResult]::OK) { Write-Output $f.SelectedPath }"`) do set "PICKED_DIR=%%I"
+if not defined PICKED_DIR (
+  echo   Folder picker cancelled.
+  echo.
+  goto CHOOSE_DIR
+)
+for %%F in ("!PICKED_DIR!") do set "PICKED_LEAF=%%~nxF"
+if /I "!PICKED_LEAF!"=="claude-turbo" (
+  set "INSTALL_DIR=!PICKED_DIR!"
 ) else (
-  set "INSTALL_DIR=!USER_CHOICE:"=!"
+  set "INSTALL_DIR=!PICKED_DIR!\claude-turbo"
 )
 
-if "!INSTALL_DIR:~-1!"=="\" (
-  if not "!INSTALL_DIR:~3!"=="" set "INSTALL_DIR=!INSTALL_DIR:~0,-1!"
-)
+:CLEAN_DIR
+if not defined INSTALL_DIR set "INSTALL_DIR=!DEFAULT_DIR!"
+if "!INSTALL_DIR:~-1!"=="\" if not "!INSTALL_DIR:~3!"=="" set "INSTALL_DIR=!INSTALL_DIR:~0,-1!"
 
 echo.
 echo [2/4] Installing Claude Turbo to: !INSTALL_DIR!
