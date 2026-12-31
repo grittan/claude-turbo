@@ -4,7 +4,16 @@
 // (with mandatory ask-before-/clear) is genuinely appropriate.
 // Prints nothing (0 tokens) on normal short questions or follow-ups.
 
+import path from "node:path";
+import { fileURLToPath } from "node:url";
 import { loadConfig } from "../lib/config.mjs";
+import { resetStateForCompaction, updateContextState } from "../lib/context-store.mjs";
+import {
+  getHandoffMilestones,
+  inferContextWindowSize,
+  isSubagentTranscriptMismatch,
+  readLastContextUsageFromTail,
+} from "../lib/transcript-tail.mjs";
 import { readLiveState } from "../lib/usage-scanner.mjs";
 
 async function readStdin() {
@@ -28,9 +37,23 @@ const OFFLOAD_SUMMARY_RX =
 const OFFLOAD_DRAFT_RX =
   /\b(write|generate|draft|create)\s+(?:unit\s+tests?|boilerplate|docstrings?|jsdoc|types?|interfaces?|commit\s+message|release\s+notes|readme\s+section|mock\s+data|fixtures?)\b/i;
 
+const SYSTEM_OR_SUBAGENT_PROMPT_RX =
+  /^\s*(?:<(?:task-notification|system-reminder|teammate-message|command-message|command-name|local-command-stdout|local-command-caveat|antml:|subagent)[\s>]|\[Request interrupted|This session is being continued from a previous conversation)/i;
+
+export function isSystemOrSubagentMessage(prompt, payload = {}) {
+  if (payload?.agent_id || payload?.is_subagent === true) return true;
+  const text = String(prompt || "").trim();
+  if (!text) return true;
+  if (SYSTEM_OR_SUBAGENT_PROMPT_RX.test(text)) return true;
+  // Also skip XML-wrapped task notifications / system envelopes even with leading whitespace/metadata
+  if (/<task-notification>[\s\S]*<\/task-notification>/i.test(text.slice(0, 600))) return true;
+  return false;
+}
+
 export function analyzePromptForWorkflows(prompt, options = {}) {
   const text = String(prompt || "").trim();
   if (!text || text.startsWith("/")) return [];
+  if (isSystemOrSubagentMessage(text, options.payload)) return [];
 
   const cfg = options.config || loadConfig();
   const auto = cfg.autoWorkflows || {};
@@ -57,21 +80,94 @@ export function analyzePromptForWorkflows(prompt, options = {}) {
     );
   }
 
-  // 3. Auto /handoff (always ask before /clear) if context is already high or user switches tasks
+  // 3. Auto /handoff (always ask before /clear) — triggers on WHICHEVER comes first:
+  //    token threshold (default [250k, 320k]) OR percentage (default 60%/80%).
+  //    Shares per-context `warnedContextLevels` with post-tool-monitor via locked context-store
+  //    so each level fires ONCE per context across BOTH hooks and re-arms after compaction.
+  //    Explicit task-switch hints may still appear independently.
   if (auto.autoHandoff !== false) {
+    const payload = options.payload || {};
+    const agentId = payload.agent_id || null;
     const live = options.liveState !== undefined ? options.liveState : readLiveState();
-    const usedPct = Number(live?.context_window?.used_percentage || 0);
-    const liveFresh = live?.updatedAt && Date.now() - Date.parse(live.updatedAt) < 4 * 3600_000;
-    const handoffPct = auto.handoffContextPercent ?? 60;
+    const liveFresh = Boolean(live?.updatedAt && Date.now() - Date.parse(live.updatedAt) < 4 * 3600_000);
 
-    if ((liveFresh && usedPct >= handoffPct) || SWITCH_TASK_RX.test(text)) {
-      const urgent = liveFresh && usedPct >= 80;
-      const reason =
-        liveFresh && usedPct >= handoffPct
-          ? `${urgent ? "URGENT: " : ""}Context is at ${Math.round(usedPct)}%`
-          : "Task switch detected";
+    // Prefer real tail-read from transcript_path (never main transcript for a subagent), fallback to live-state
+    let tailUsage = null;
+    const candidateTranscript = agentId
+      ? payload.agent_transcript_path ||
+        (isSubagentTranscriptMismatch(payload.transcript_path, agentId) ? null : payload.transcript_path)
+      : payload.transcript_path;
+    if (candidateTranscript) {
+      tailUsage = readLastContextUsageFromTail(candidateTranscript, { includeSidechain: Boolean(agentId) });
+    }
+
+    let winSize = Number(live?.context_window?.context_window_size || cfg.budget?.contextWindow || 200_000);
+    let usedTokens = 0;
+    let usedPct = 0;
+
+    if (tailUsage && tailUsage.contextTokens > 0) {
+      winSize = inferContextWindowSize(tailUsage.model, cfg.budget?.contextWindow || 200_000);
+      usedTokens = tailUsage.contextTokens;
+      usedPct = (usedTokens / winSize) * 100;
+    } else if (liveFresh) {
+      usedPct = Number(live?.context_window?.used_percentage || 0);
+      usedTokens = Number(live?.context_window?.used_tokens || Math.round((usedPct / 100) * winSize));
+    }
+
+    const milestones = getHandoffMilestones(winSize, auto);
+    let crossedLevel = -1;
+    if (usedTokens > 0) {
+      for (const m of milestones) {
+        if (usedTokens >= m.thresholdTokens) crossedLevel = m.level;
+      }
+    }
+
+    let emitLevel = -1;
+    if (usedTokens > 0 || tailUsage?.compactedJustNow) {
+      const lockRes = updateContextState(payload.session_id, agentId, (state) => {
+        const newBoundaryTs = tailUsage?.lastCompactBoundaryTs || null;
+        const boundaryChanged = Boolean(
+          newBoundaryTs && state.lastCompactBoundaryTs && newBoundaryTs !== state.lastCompactBoundaryTs
+        );
+        const boundaryFresh = Boolean(
+          newBoundaryTs && !state.lastCompactBoundaryTs && state.lastKnownContextTokens > 0
+        );
+        if (tailUsage?.compactedJustNow || boundaryChanged || boundaryFresh) {
+          resetStateForCompaction(state);
+        } else if (
+          usedTokens > 0 &&
+          state.lastKnownContextTokens > 40_000 &&
+          usedTokens < state.lastKnownContextTokens * 0.6
+        ) {
+          resetStateForCompaction(state);
+        }
+        if (newBoundaryTs) state.lastCompactBoundaryTs = newBoundaryTs;
+        if (usedTokens > 0) state.lastKnownContextTokens = usedTokens;
+
+        state.warnedContextLevels = Array.isArray(state.warnedContextLevels) ? state.warnedContextLevels : [];
+        if (crossedLevel >= 0 && !state.warnedContextLevels.includes(crossedLevel)) {
+          for (let l = 0; l <= crossedLevel; l++) {
+            if (!state.warnedContextLevels.includes(l)) state.warnedContextLevels.push(l);
+          }
+          return crossedLevel;
+        }
+        return -1;
+      });
+      if (lockRes.locked && typeof lockRes.value === "number") {
+        emitLevel = lockRes.value;
+      }
+    }
+
+    if (emitLevel >= 0) {
+      const urgent = emitLevel >= 1;
+      const tokK = Math.round(usedTokens / 1000);
+      const reason = `${urgent ? "URGENT: " : ""}Context is at ${Math.round(usedPct)}% (~${tokK}k tokens)`;
       hints.push(
         `Auto /handoff (${reason}): Save a compact .claude-turbo-handoff.md checkpoint at the next clean boundary, then ASK THE USER FOR PERMISSION before suggesting or running /clear (never clear without asking first).`
+      );
+    } else if (SWITCH_TASK_RX.test(text)) {
+      hints.push(
+        "Auto /handoff (Task switch detected): Save a compact .claude-turbo-handoff.md checkpoint at the next clean boundary, then ASK THE USER FOR PERMISSION before suggesting or running /clear (never clear without asking first)."
       );
     }
   }
@@ -99,7 +195,7 @@ async function main() {
     if (!raw.trim()) return;
     const payload = JSON.parse(raw);
     const prompt = payload.prompt ?? payload.user_prompt ?? "";
-    const hints = analyzePromptForWorkflows(prompt);
+    const hints = analyzePromptForWorkflows(prompt, { payload });
 
     if (hints.length > 0) {
       process.stdout.write(
@@ -116,4 +212,7 @@ async function main() {
   }
 }
 
-main();
+const isMain = process.argv[1] && path.resolve(process.argv[1]) === path.resolve(fileURLToPath(import.meta.url));
+if (isMain) {
+  main();
+}

@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>claude-turbo v1.9.4 — Token Usage &amp; Quota Cockpit</title>
+  <title>claude-turbo v1.10.3 — Token Usage &amp; Quota Cockpit</title>
   <style>
     :root {
       --bg: #0b0f17;
@@ -634,7 +634,7 @@
         <div>
           <div class="brand-row">
             <h1>claude-turbo</h1>
-            <span class="ver-pill" id="verPill">v1.9.4</span>
+            <span class="ver-pill" id="verPill">v1.10.3</span>
             <span class="grade-pill" id="effGradePill" data-tip-title="Efficiency Score" data-tip="Live score (0-100) combining Prompt Cache Reuse, Haiku Subagent Routing, Active Shields, and Context Hygiene.">A+ · 96/100</span>
           </div>
           <p>Live Token Usage, Remaining Quota, Burn Forecast &amp; Efficiency Cockpit</p>
@@ -863,8 +863,8 @@
           <div class="kpi-value" id="kpiCost">$0.00</div>
           <div class="kpi-sub" id="kpiCostSub">Weighted by model rates</div>
         </div>
-        <div class="card">
-          <div class="card-label">Tokens Saved by claude-turbo</div>
+        <div class="card" id="kpiSavedCard" data-tip-title="Tokens Saved by claude-turbo" data-tip="Directly removed or offloaded tokens (compression, repeat dedup, Local LLM). Pre-v1.10.2 totals may include older whole-file estimates and are kept without rewriting; v1.10.2+ tracks symbol-lookup avoided reading separately.">
+          <div class="card-label" id="kpiSavedLabel">Tokens Saved by claude-turbo</div>
           <div class="kpi-value" style="color: var(--violet);" id="kpiSaved">0</div>
           <div class="kpi-sub" id="kpiSavedSub">Est. $0.00 saved</div>
         </div>
@@ -963,9 +963,17 @@
             <div><strong>Grep Guard</strong><small>Cap unbounded Grep dumps</small></div>
             <label class="switch"><input type="checkbox" id="togGrep" /><span class="slider"></span></label>
           </div>
-          <div class="toggle-row" data-tip-title="Bash Output Compression" data-tip="Compresses tests, diffs, linters, package installs, Docker builds, and `cd &&` commands while keeping failures & exit codes.">
+          <div class="toggle-row" data-tip-title="Bash Output Compression" data-tip="Compresses tests, diffs, linters, package installs, Docker builds, and `cd &&` commands in PostToolUse (never rewrites PreToolUse permissions) while keeping failures & exit codes.">
             <div><strong>Bash Compress</strong><small>Tests, diffs, installs, lint</small></div>
             <label class="switch"><input type="checkbox" id="togBash" /><span class="slider"></span></label>
+          </div>
+          <div class="toggle-row" data-tip-title="Shell Read &amp; Search Guard" data-tip="Deduplicates exact repeated read-only shell outputs (sed/cat/cut/grep/Get-Content), groups oversized multi-file searches by file, and marks oversized reads INCOMPLETE with a 1-rerun escape hatch.">
+            <div><strong>Shell Read Guard</strong><small>Dedup repeats &amp; cap huge reads</small></div>
+            <label class="switch"><input type="checkbox" id="togShellRead" /><span class="slider"></span></label>
+          </div>
+          <div class="toggle-row" data-tip-title="Non-Blocking Image Build-Up Guard" data-tip="Counts images returned by Read, browser, and computer-use tools since last compaction and sends a brief reminder at 10 images (then every 15) without ever blocking or altering images.">
+            <div><strong>Image Guard</strong><small>Nudge on heavy image build-up</small></div>
+            <label class="switch"><input type="checkbox" id="togImageGuard" /><span class="slider"></span></label>
           </div>
           <div class="toggle-row" data-tip-title="Context Bloat Monitor" data-tip="Watches cumulative tool output tokens and nudges compaction once at clean context milestones.">
             <div><strong>Context Monitor</strong><small>Milestone compaction nudges</small></div>
@@ -1313,7 +1321,7 @@
   </div>
 
   <script>
-    const UI_VERSION = "1.9.4";
+    const UI_VERSION = "1.10.3";
     const CIRC = 2 * Math.PI * 44;
     const IS_MCP_APP = window.parent && window.parent !== window;
     let state = {
@@ -1767,11 +1775,19 @@
       document.getElementById("kpiCost").textContent = fmtUsd(w.costUsd);
       document.getElementById("kpiCostSub").textContent = `Avg ${w.turns ? fmtUsd(w.costUsd / w.turns) : "$0.00"} / turn`;
 
-      const sav = snap.savings || { totalSavedTokens: 0, estimatedUsdSaved: 0 };
+      const sav = snap.savings || { totalSavedTokens: 0, estimatedUsdSaved: 0, estimatedAvoidedTokens: 0, hasLegacyEstimates: false };
+      const lblEl = document.getElementById("kpiSavedLabel");
+      if (lblEl) {
+        lblEl.textContent = sav.hasLegacyEstimates ? "Tokens Saved (incl. older est.)" : "Tokens Saved by claude-turbo";
+      }
       document.getElementById("kpiSaved").textContent = fmtTok(sav.totalSavedTokens);
+      const avoidedBit = sav.estimatedAvoidedTokens > 0 ? ` · Est. avoided reading: ${fmtTok(sav.estimatedAvoidedTokens)}` : "";
+      const legacyBit = sav.hasLegacyEstimates ? " · Includes older estimates" : "";
       document.getElementById("kpiSavedSub").textContent =
         `Est. ${fmtUsd(sav.estimatedUsdSaved)} saved` +
-        (sav.extraTurnsUnlocked ? ` · ~${sav.extraTurnsUnlocked} extra turns` : " across all sessions");
+        (sav.extraTurnsUnlocked ? ` · ~${sav.extraTurnsUnlocked} extra turns` : " across all sessions") +
+        avoidedBit +
+        legacyBit;
 
       const llmSav = sav.byKind?.local_llm_offload || { count: 0, savedTokens: 0 };
       const llmTok = Number(llmSav.savedTokens) || 0;
@@ -2010,6 +2026,8 @@
       document.getElementById("togDupRead").checked = cfg.duplicateReadGuard?.enabled !== false;
       document.getElementById("togGrep").checked = cfg.grepGuard?.enabled !== false;
       document.getElementById("togBash").checked = cfg.bashCompression?.enabled !== false;
+      document.getElementById("togShellRead").checked = cfg.shellReadGuard?.enabled !== false;
+      document.getElementById("togImageGuard").checked = cfg.imageGuard?.enabled !== false;
       document.getElementById("togMonitor").checked = cfg.contextMonitor?.enabled !== false;
       document.getElementById("togOrient").checked = cfg.sessionOrient?.enabled !== false;
       document.getElementById("togSecret").checked = cfg.secretGuard?.enabled !== false;
@@ -2055,10 +2073,20 @@
         .slice(0, 10)
         .map((ev) => {
           const detail = ev.file || ev.command || ev.pattern || ev.kind;
+          const savedVal = Number(ev.savedTokens || 0);
+          const avoidedVal = Number(ev.estimatedAvoidedTokens || 0);
+          const rightText =
+            savedVal > 0
+              ? `+${fmtTok(savedVal)} saved`
+              : savedVal < 0
+                ? `${fmtTok(savedVal)} refund`
+                : avoidedVal > 0
+                  ? `~${fmtTok(avoidedVal)} est. avoided`
+                  : "0 saved";
           return `
             <div class="feed-item">
               <span class="feed-label"><strong>${esc(ev.kind)}</strong> · ${esc(detail)}</span>
-              <span class="feed-saved">+${fmtTok(ev.savedTokens)} saved</span>
+              <span class="feed-saved">${rightText}</span>
             </div>`;
         })
         .join("");
@@ -2250,6 +2278,8 @@
     document.getElementById("togDupRead").addEventListener("change", (e) => saveToggle({ duplicateReadGuard: e.target.checked }));
     document.getElementById("togGrep").addEventListener("change", (e) => saveToggle({ grepGuard: e.target.checked }));
     document.getElementById("togBash").addEventListener("change", (e) => saveToggle({ bashCompression: e.target.checked }));
+    document.getElementById("togShellRead").addEventListener("change", (e) => saveToggle({ shellReadGuard: e.target.checked }));
+    document.getElementById("togImageGuard").addEventListener("change", (e) => saveToggle({ imageGuard: e.target.checked }));
     document.getElementById("togMonitor").addEventListener("change", (e) => saveToggle({ contextMonitor: e.target.checked }));
     document.getElementById("togOrient").addEventListener("change", (e) => saveToggle({ sessionOrient: e.target.checked }));
     document.getElementById("togSecret").addEventListener("change", (e) => saveToggle({ secretGuard: e.target.checked }));

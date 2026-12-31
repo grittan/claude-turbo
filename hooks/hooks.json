@@ -1,5 +1,5 @@
 {
-  "description": "claude-turbo v1.9 lifecycle hooks for token reduction, secret & safety protection, Grep & duplicate-read guards, smart command compression, saved-log queries, automatic workflow & local-LLM routing, cross-session memory, and compaction preservation.",
+  "description": "claude-turbo v1.10 lifecycle hooks for token reduction, read-only shell read/search budgeting, secret & safety protection, context-isolated duplicate-read & image monitors, real-context handoff advice, and compaction preservation.",
   "hooks": {
     "SessionStart": [
       {
@@ -39,7 +39,7 @@
     ],
     "PostToolUse": [
       {
-        "matcher": "Bash|PowerShell|Read|Grep|Edit|Write",
+        "matcher": "Bash|PowerShell|Read|Grep|Edit|Write|mcp__claude-in-chrome__.*|mcp__Claude_Browser__.*|mcp__computer-use__.*|mcp__.*screenshot.*|mcp__.*browser.*",
         "hooks": [
           {
             "type": "command",

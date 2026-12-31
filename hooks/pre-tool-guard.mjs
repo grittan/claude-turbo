@@ -12,7 +12,8 @@
 import fs from "node:fs";
 import path from "node:path";
 import { extractOutline, formatOutline } from "../lib/code-analyzer.mjs";
-import { atomicWriteFileSync, estimateTokens, getStateDir, loadConfig, recordMetric } from "../lib/config.mjs";
+import { estimateTokens, loadConfig, recordMetric } from "../lib/config.mjs";
+import { sha256Hex, updateContextState } from "../lib/context-store.mjs";
 import { isNoisyFile } from "../lib/ignore.mjs";
 import { checkDangerousBashCommand, checkSensitiveFilePath, detectSensitiveShellAccess, scanTextForSecrets } from "../lib/secret-guard.mjs";
 
@@ -26,30 +27,6 @@ async function readStdin() {
 
 function respond(hookSpecificOutput) {
   process.stdout.write(JSON.stringify({ hookSpecificOutput }) + "\n");
-}
-
-function getReadHistoryFile(sessionId) {
-  const safeId = String(sessionId || "default").replace(/[^a-zA-Z0-9_-]/g, "_").slice(0, 64);
-  const dir = path.join(getStateDir(), "sessions");
-  fs.mkdirSync(dir, { recursive: true });
-  return path.join(dir, `${safeId}-reads.json`);
-}
-
-function loadReadHistory(file) {
-  if (!fs.existsSync(file)) return {};
-  try {
-    return JSON.parse(fs.readFileSync(file, "utf8")) || {};
-  } catch {
-    return {};
-  }
-}
-
-function saveReadHistory(file, map) {
-  try {
-    atomicWriteFileSync(file, JSON.stringify(map));
-  } catch {
-    // ignore state write errors
-  }
 }
 
 function checkSensitiveGlob(globStr) {
@@ -67,7 +44,7 @@ function checkSensitiveGlob(globStr) {
   return { sensitive: false, reason: null };
 }
 
-function handleRead(toolInput, cwd, sessionId, cfg) {
+function handleRead(toolInput, cwd, sessionId, agentId, cfg) {
   const guard = cfg.readGuard || {};
   const dupGuard = cfg.duplicateReadGuard || {};
   const secGuard = cfg.secretGuard || {};
@@ -139,53 +116,16 @@ function handleRead(toolInput, cwd, sessionId, cfg) {
   const thresholdLines = guard.outlineThresholdLines ?? 400;
   const previewLimit = guard.previewLineLimit ?? 80;
 
-  // Fast-path duplicate unchanged-file read check BEFORE reading disk (only matches previous FULL uncapped reads)
+  // Context-scoped read history keyed strictly by (session_id + agent_id) and SHA-256 path hash
+  // so main-chat reads NEVER bleed into subagents and no raw file text is persisted in state files.
+  // File reads & outline generation happen OUTSIDE the per-context lock; only tiny state work holds the lock.
   const dupMinLines = dupGuard.minLines ?? 80;
   const dupPreviewLimit = dupGuard.previewLineLimit ?? 40;
-  const histFile = getReadHistoryFile(sessionId);
-  const hist = loadReadHistory(histFile);
-  const prevRead = hist[resolved];
-
-  if (
-    dupGuard.enabled !== false &&
-    prevRead &&
-    prevRead.fullRead !== false &&
-    prevRead.mtimeMs === stat.mtimeMs &&
-    prevRead.size === stat.size &&
-    (prevRead.lines || 0) >= dupMinLines &&
-    typeof prevRead.outline === "string"
-  ) {
-    prevRead.count = (prevRead.count || 1) + 1;
-    saveReadHistory(histFile, hist);
-    const rawTokens = estimateTokens(stat.size);
-    const estPreviewTokens = Math.min(rawTokens, dupPreviewLimit * 14);
-    const newTokens = estPreviewTokens + estimateTokens(prevRead.outline);
-    const savedTokens = Math.max(0, rawTokens - newTokens);
-
-    recordMetric({
-      kind: "read_duplicate_prevented",
-      file: path.basename(filePath),
-      totalLines: prevRead.lines,
-      rawTokens,
-      compressedTokens: newTokens,
-      savedTokens,
-    });
-
-    // Omit permissionDecision so Claude Code's normal permission rules still apply to updatedInput
-    respond({
-      hookEventName: "PreToolUse",
-      updatedInput: { ...toolInput, offset: 1, limit: dupPreviewLimit },
-      additionalContext:
-        `[claude-turbo] ${path.basename(filePath)} (${prevRead.lines} lines) was already read unchanged in this session (read #${prevRead.count}, saved ~${savedTokens} tokens). ` +
-        `Capped to L1-${dupPreviewLimit} + cached outline below; pass explicit offset/limit or use code-lens read_symbol:\n\n${prevRead.outline}`,
-    });
-    return;
-  }
+  const pathHash = sha256Hex(resolved);
 
   let content;
   try {
     if (guard.enabled !== false && stat.size > 2 * 1024 * 1024) {
-      // Only check if file appears to be text (inspect first 4KB for NUL bytes) before capping or counting tokens
       const fd = fs.openSync(resolved, "r");
       const probe = Buffer.alloc(4096);
       let bytesRead = 0;
@@ -218,20 +158,47 @@ function handleRead(toolInput, cwd, sessionId, cfg) {
   if (content.includes("\0")) return;
 
   const lines = content.split(/\r?\n/);
+  const willCapAsLarge = guard.enabled !== false && (lines.length >= thresholdLines || stat.size >= thresholdBytes);
 
-  if (
-    dupGuard.enabled !== false &&
-    lines.length >= dupMinLines &&
-    prevRead &&
-    prevRead.fullRead !== false &&
-    prevRead.mtimeMs === stat.mtimeMs &&
-    prevRead.size === stat.size
-  ) {
+  // Fast atomic per-context check & update (never holds lock during file reading or outlining)
+  let dupCount = 0;
+  if (!willCapAsLarge || dupGuard.enabled !== false) {
+    const lockRes = updateContextState(sessionId, agentId, (ctxState) => {
+      const prevRead = ctxState.reads[pathHash];
+      if (
+        dupGuard.enabled !== false &&
+        lines.length >= dupMinLines &&
+        prevRead &&
+        prevRead.fullRead !== false &&
+        prevRead.mtimeMs === stat.mtimeMs &&
+        prevRead.size === stat.size
+      ) {
+        prevRead.count = (prevRead.count || 1) + 1;
+        prevRead.ts = Date.now();
+        return { isDup: true, count: prevRead.count };
+      }
+      // Record ONLY full uncapped reads (if this read will be capped to previewLimit, do NOT record as full read!)
+      if (!willCapAsLarge) {
+        ctxState.reads[pathHash] = {
+          fullRead: true,
+          mtimeMs: stat.mtimeMs,
+          size: stat.size,
+          lines: lines.length,
+          count: 1,
+          ts: Date.now(),
+        };
+      }
+      return { isDup: false, count: 0 };
+    });
+    // Fail open cleanly if lock could not be acquired
+    if (lockRes.locked && lockRes.value?.isDup) {
+      dupCount = lockRes.value.count;
+    }
+  }
+
+  if (dupCount > 0) {
     const outline = extractOutline(content, filePath, { includeImports: false });
     const outlineText = formatOutline(outline, 3000, content);
-    prevRead.count = (prevRead.count || 1) + 1;
-    prevRead.outline = outlineText;
-    saveReadHistory(histFile, hist);
 
     const rawTokens = estimateTokens(content);
     const previewChars = lines.slice(0, dupPreviewLimit).join("\n").length;
@@ -251,14 +218,14 @@ function handleRead(toolInput, cwd, sessionId, cfg) {
       hookEventName: "PreToolUse",
       updatedInput: { ...toolInput, offset: 1, limit: dupPreviewLimit },
       additionalContext:
-        `[claude-turbo] ${path.basename(filePath)} (${lines.length} lines) was already read unchanged in this session (read #${prevRead.count}, saved ~${savedTokens} tokens). ` +
-        `Capped to L1-${dupPreviewLimit} + outline below; pass explicit offset/limit or use code-lens read_symbol for specific lines:\n\n${outlineText}`,
+        `[claude-turbo] ${path.basename(filePath)} (${lines.length} lines) was already read unchanged in this context (read #${dupCount}, saved ~${savedTokens} tokens). ` +
+        `Capped to L1-${dupPreviewLimit} + outline below; pass explicit offset/limit or use code-lens read_batch for specific lines:\n\n${outlineText}`,
     });
     return;
   }
 
-  // If this read will be capped to previewLimit (e.g. 80 lines), do NOT record it as a full read in history!
-  if (guard.enabled !== false && (lines.length >= thresholdLines || stat.size >= thresholdBytes)) {
+  // If this read will be capped to previewLimit (e.g. 80 lines), outline outside the lock
+  if (willCapAsLarge) {
     const outline = extractOutline(content, filePath, { includeImports: true });
     const outlineText = formatOutline(outline, 4500, content);
     const rawTokens = estimateTokens(content);
@@ -289,16 +256,9 @@ function handleRead(toolInput, cwd, sessionId, cfg) {
       },
       additionalContext:
         `[claude-turbo] Auto-outlined large file (${lines.length} lines; Read capped to L1-${previewLimit} to save ~${savedTokens} tokens). ` +
-        `Use code-lens read_symbol or Read(offset, limit) for exact symbols below:${autoOffloadTip}\n\n${outlineText}`,
+        `Use code-lens read_batch or Read(offset, limit) for exact symbols below:${autoOffloadTip}\n\n${outlineText}`,
     });
-    return;
   }
-
-  // Record this FULL uncapped read (with compact outline if >= dupMinLines so future duplicate reads skip disk parsing)
-  const cachedDupOutline =
-    lines.length >= dupMinLines ? formatOutline(extractOutline(content, filePath, { includeImports: false }), 2500, content) : undefined;
-  hist[resolved] = { fullRead: true, mtimeMs: stat.mtimeMs, size: stat.size, lines: lines.length, count: 1, outline: cachedDupOutline };
-  saveReadHistory(histFile, hist);
 }
 
 function handleGrep(toolInput, cfg) {
@@ -490,7 +450,7 @@ async function main() {
     const toolInput = payload.tool_input || {};
 
     if (toolName === "Read") {
-      handleRead(toolInput, payload.cwd, payload.session_id, cfg);
+      handleRead(toolInput, payload.cwd, payload.session_id, payload.agent_id || null, cfg);
     } else if (toolName === "Grep") {
       handleGrep(toolInput, cfg);
     } else if (toolName === "Edit" || toolName === "Write") {

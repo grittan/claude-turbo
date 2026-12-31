@@ -68,20 +68,22 @@ async function main() {
       await ensureDashboardRunning({ port: uiPort, waitMs: 1200 }).catch(() => {});
     }
 
-    const lines = [`[claude-turbo v${TURBO_VERSION} | ${path.basename(cwd)}]`];
+    const headerParts = [`claude-turbo v${TURBO_VERSION}`, path.basename(cwd)];
 
-    // Single fast git call for both branch and dirty file count (2x faster SessionStart)
+    // Single fast git call for both branch and dirty file count
     const gitPorcelain = safeExec("git status -b --porcelain=v1", cwd);
     if (gitPorcelain) {
       const gLines = gitPorcelain.split(/\r?\n/).filter(Boolean);
       const branchMatch = (gLines[0] || "").match(/^##\s+([^\s.]+)/);
       const branch = branchMatch ? branchMatch[1] : "HEAD";
       const dirtyCount = Math.max(0, gLines.length - 1);
-      lines.push(`Git: branch=${branch} | dirty_files=${dirtyCount}`);
+      headerParts.push(`${branch}${dirtyCount > 0 ? ` (${dirtyCount} dirty)` : ""}`);
     }
 
     const { stack, scriptsLine } = detectStack(cwd, cfg.sessionOrient?.maxScriptsShown ?? 8);
-    if (stack.length > 0) lines.push(`Stack: ${stack.join(", ")}`);
+    if (stack.length > 0) headerParts.push(stack.join("/"));
+
+    const lines = [`[${headerParts.join(" | ")}]`];
     if (scriptsLine) lines.push(scriptsLine);
 
     const memLine = formatProjectMemoryLine(readProjectMemory(cwd));
@@ -92,30 +94,23 @@ async function main() {
       try {
         const ageHours = (Date.now() - fs.statSync(handoffPath).mtimeMs) / 3600_000;
         if (ageHours > 48) {
-          lines.push(
-            `Stale handoff detected: .claude-turbo-handoff.md is ${Math.round(ageHours)}h old — ignore if starting fresh or offer to delete/archive it.`
-          );
+          lines.push(`Handoff: .claude-turbo-handoff.md is ${Math.round(ageHours)}h old (stale — ignore if starting fresh).`);
         } else {
-          lines.push(
-            "Handoff detected: .claude-turbo-handoff.md exists — read it first if continuing prior work, and archive/remove it once all items are completed."
-          );
+          lines.push("Handoff: .claude-turbo-handoff.md exists — read first if continuing prior work.");
         }
       } catch {
-        lines.push("Handoff detected: .claude-turbo-handoff.md exists — read it first if continuing prior work.");
+        lines.push("Handoff: .claude-turbo-handoff.md exists — read first if continuing prior work.");
       }
     }
 
-    lines.push(
-      "Tools: code-lens (find_and_read, read_batch, repo_map, file_outline, impact_map, git_brief, query_log) before full Read; delegate broad searches to `scout` (Haiku)."
-    );
     if (cfg.localLlm?.enabled) {
       lines.push(
-        `Local LLM worker ON (${cfg.localLlm.model} @ ${cfg.localLlm.endpoint}): use code-lens local_offload for bulky file/log summaries & boilerplate drafts (0 Claude tokens).`
+        `Local LLM ON (${cfg.localLlm.model} @ ${cfg.localLlm.endpoint}): use code-lens local_offload for bulky summaries/logs/drafts (0 Claude tokens).`
       );
     }
     if (cfg.ui?.autoOpenInClaudeBrowser !== false) {
       lines.push(
-        `Cockpit live: http://127.0.0.1:${uiPort} — if Claude's built-in Browser or Preview pane (preview_start "claude-turbo") is available and not open yet, open it inside Claude once automatically (never an external browser).`
+        `Cockpit live: http://127.0.0.1:${uiPort} — open inside Claude's built-in Browser/Preview pane (preview_start "claude-turbo") once if available (never an external browser).`
       );
     }
 

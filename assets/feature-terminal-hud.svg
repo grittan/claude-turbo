@@ -1,4 +1,4 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="960" height="520" viewBox="0 0 960 520" role="img" aria-label="Claude Turbo Terminal HUD, Doctor, and Benchmark Output">
+<svg xmlns="http://www.w3.org/2000/svg" width="960" height="560" viewBox="0 0 960 560" role="img" aria-label="Claude Turbo v1.10.3 Terminal HUD, Context Report, Doctor, and Benchmark Output">
   <defs>
     <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
       <stop offset="0%" stop-color="#0d1320"/>
@@ -10,7 +10,7 @@
     </linearGradient>
   </defs>
 
-  <rect width="960" height="520" rx="14" fill="url(#bg)" stroke="#233048" stroke-width="1.5"/>
+  <rect width="960" height="560" rx="14" fill="url(#bg)" stroke="#233048" stroke-width="1.5"/>
   <rect width="960" height="38" rx="14" fill="url(#bar)"/>
   <rect y="24" width="960" height="14" fill="url(#bar)"/>
   <line x1="0" y1="38" x2="960" y2="38" stroke="#233048" stroke-width="1"/>
@@ -18,49 +18,50 @@
   <circle cx="22" cy="19" r="6" fill="#ef4444"/>
   <circle cx="42" cy="19" r="6" fill="#f59e0b"/>
   <circle cx="62" cy="19" r="6" fill="#10b981"/>
-  <text x="480" y="23" text-anchor="middle" fill="#8ea0bc" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="12.5" font-weight="600">Claude Code — Live Terminal HUD &amp; Benchmark</text>
+  <text x="480" y="23" text-anchor="middle" fill="#8ea0bc" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="12.5" font-weight="600">Claude Code — v1.10.3 Terminal HUD, Context Report &amp; Benchmark</text>
 
-  <g font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="13.5">
-    <!-- Section 1: Benchmark -->
-    <text x="26" y="70" fill="#67e8f9">$ node cli/turbo.mjs benchmark</text>
-    <text x="26" y="96" fill="#e6edf7" font-weight="700">⚡ claude-turbo Token-Reduction Benchmark on ~/projects/my-app</text>
+  <g font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="13">
+    <!-- Section 1: Context Report -->
+    <text x="26" y="68" fill="#67e8f9">$ node cli/turbo.mjs context-report</text>
+    <text x="26" y="92" fill="#e6edf7" font-weight="700">⚡ claude-turbo v1.10.3 Context &amp; Carried-Cost Report</text>
+    <text x="44" y="114" fill="#cbd5e1">Context Size   : avg <tspan fill="#e6edf7" font-weight="700">142.4k</tspan> | peak <tspan fill="#fbbf24" font-weight="700">218.0k</tspan> [measured from API usage] | Compactions: 14</text>
+    <text x="44" y="136" fill="#cbd5e1">Exact Repeats  : 48 repeated shell outputs (~320k chars / ~80.0k est. tokens)</text>
+    <text x="44" y="158" fill="#8ea0bc">Carried Cost (est.): Bash/PS read/search <tspan fill="#f59e0b">39%</tspan> · Images <tspan fill="#f59e0b">28%</tspan> · Bash other <tspan fill="#cbd5e1">21%</tspan> · code-lens <tspan fill="#34d399">&lt;1%</tspan></text>
 
-    <text x="26" y="128" fill="#cbd5e1">1. Codebase Navigation (15 source files):</text>
-    <text x="44" y="150" fill="#8ea0bc">Naive full reads            : ~35.6k tokens</text>
-    <text x="44" y="172" fill="#e6edf7">code-lens (map+outline+sym) : ~984 tokens   →   <tspan fill="#34d399" font-weight="700">97% saved!</tspan></text>
+    <!-- Section 2: Benchmark -->
+    <text x="26" y="196" fill="#67e8f9">$ node cli/turbo.mjs benchmark</text>
+    <text x="26" y="220" fill="#e6edf7" font-weight="700">⚡ claude-turbo Token-Reduction Benchmark on ~/projects/my-app</text>
+    <text x="44" y="244" fill="#cbd5e1">1. Codebase Navigation (27 files) : ~98.3k → ~1.2k tokens  <tspan fill="#34d399" font-weight="700">99% saved!</tspan></text>
+    <text x="44" y="266" fill="#cbd5e1">2. 1-Turn find_and_read (always)  : ~10.0k → ~338 tokens   <tspan fill="#34d399" font-weight="700">97% saved!</tspan></text>
+    <text x="44" y="288" fill="#cbd5e1">3. Passing Test Suite (180 tests) :  ~2.9k →  ~30 tokens   <tspan fill="#34d399" font-weight="700">99% saved!</tspan></text>
+    <text x="44" y="310" fill="#cbd5e1">4. Git Diff with Lockfile Noise   :  ~4.9k →  ~71 tokens   <tspan fill="#34d399" font-weight="700">99% saved!</tspan></text>
 
-    <text x="26" y="204" fill="#cbd5e1">2. Passing Test Suite Output (180 tests + ANSI):</text>
-    <text x="44" y="226" fill="#8ea0bc">Raw stdout                  : ~2.9k tokens</text>
-    <text x="44" y="248" fill="#e6edf7">claude-turbo compressed     : ~30 tokens    →   <tspan fill="#34d399" font-weight="700">99% saved!</tspan></text>
-
-    <text x="26" y="280" fill="#cbd5e1">3. Git Diff with Lockfile Noise:</text>
-    <text x="44" y="302" fill="#8ea0bc">Raw git diff                : ~4.9k tokens</text>
-    <text x="44" y="324" fill="#e6edf7">claude-turbo compressed     : ~71 tokens    →   <tspan fill="#34d399" font-weight="700">99% saved!</tspan></text>
-
-    <!-- Section 2: Doctor -->
-    <text x="26" y="364" fill="#67e8f9">$ node cli/turbo.mjs doctor</text>
-    <text x="44" y="388" fill="#34d399">✓ <tspan fill="#cbd5e1">MCP server code-lens handshake — 9 tools exposed</tspan></text>
-    <text x="44" y="410" fill="#34d399">✓ <tspan fill="#cbd5e1">Claude Desktop MCP App UI resource — ui://claude-turbo/dashboard ready</tspan></text>
-    <text x="44" y="432" fill="#34d399">✓ <tspan fill="#cbd5e1">Live statusLine HUD script — rendered cleanly  |  All checks passed!</tspan></text>
+    <!-- Section 3: Doctor -->
+    <text x="26" y="348" fill="#67e8f9">$ node cli/turbo.mjs doctor</text>
+    <text x="44" y="372" fill="#34d399">✓ <tspan fill="#cbd5e1">MCP server code-lens — 22 tools (2 alwaysLoad: find_and_read, read_batch; ~335 tok)</tspan></text>
+    <text x="44" y="394" fill="#34d399">✓ <tspan fill="#cbd5e1">PostToolUse shell-read &amp; image guards — subagent-isolated context store active</tspan></text>
+    <text x="44" y="416" fill="#34d399">✓ <tspan fill="#cbd5e1">Tail-only real context handoff — &lt;1 ms on 500 MB+ transcripts (re-arms on compact)</tspan></text>
+    <text x="44" y="438" fill="#34d399">✓ <tspan fill="#cbd5e1">Claude Desktop MCP App &amp; + Menu — ui://claude-turbo/dashboard + 9 prompts (11/11 passed!)</tspan></text>
   </g>
 
   <!-- Live In-Terminal Status Line HUD -->
-  <rect x="20" y="456" width="920" height="44" rx="9" fill="#111a2e" stroke="#2d3f63" stroke-width="1.2"/>
-  <text x="36" y="483" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="13.5">
-    <tspan fill="#22d3ee" font-weight="700">⚡ Sonnet</tspan>
+  <rect x="20" y="486" width="920" height="48" rx="9" fill="#111a2e" stroke="#2d3f63" stroke-width="1.2"/>
+  <text x="34" y="515" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="13">
+    <tspan fill="#22d3ee" font-weight="700">🛡 Sonnet</tspan>
     <tspan fill="#475569"> │ </tspan>
     <tspan fill="#cbd5e1">Ctx </tspan>
     <tspan fill="#34d399">███░░░░░ 38%</tspan>
     <tspan fill="#e6edf7" font-weight="700"> (123.6k left)</tspan>
     <tspan fill="#475569"> │ </tspan>
+    <tspan fill="#fbbf24">🔥 3m45s</tspan>
+    <tspan fill="#475569"> │ </tspan>
     <tspan fill="#cbd5e1">5h </tspan>
     <tspan fill="#34d399">69% left</tspan>
-    <tspan fill="#8ea0bc"> ↻2h23m</tspan>
     <tspan fill="#475569"> │ </tspan>
     <tspan fill="#cbd5e1">7d </tspan>
     <tspan fill="#34d399">78% left</tspan>
     <tspan fill="#475569"> │ </tspan>
-    <tspan fill="#c084fc" font-weight="700">Saved 148.6k</tspan>
+    <tspan fill="#c084fc" font-weight="700">Saved 214.2k</tspan>
     <tspan fill="#475569"> │ </tspan>
     <tspan fill="#e6edf7">$0.42</tspan>
   </text>

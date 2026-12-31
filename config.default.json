@@ -29,6 +29,20 @@
     "maxOutputLines": 150,
     "saveFullLogOnTruncate": true
   },
+  "shellReadGuard": {
+    "enabled": true,
+    "maxChars": 16000,
+    "searchMaxChars": 12000,
+    "minTrimSavingsChars": 2500,
+    "maxMatchesPerFile": 8,
+    "maxSearchFiles": 30,
+    "minRepeatChars": 400
+  },
+  "imageGuard": {
+    "enabled": true,
+    "firstNudgeAt": 10,
+    "repeatEvery": 15
+  },
   "contextMonitor": {
     "enabled": true,
     "largeOutputWarnChars": 14000,
@@ -62,7 +76,8 @@
     "askBeforeClear": true,
     "auditAfterFiles": 3,
     "debugAfterFailures": 2,
-    "handoffContextPercent": 60
+    "handoffContextPercent": 60,
+    "handoffContextTokens": [250000, 320000]
   },
   "metrics": {
     "enabled": true

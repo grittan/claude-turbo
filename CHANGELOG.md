@@ -2,6 +2,86 @@
 
 All notable changes to **claude-turbo** are documented in this file.
 
+## [1.10.3] — 2026-12-31
+
+### Fixed
+- **Prevented Long-Line Continuation Loop (`lib/code-analyzer.mjs`)**:
+  - When a single line exceeds the slice budget in `read_symbol`, `read_batch`, or `find_and_read`, `readSymbolSlice` now reports the exact number of characters shown (`showed first X/Y chars`), states that the remainder of that line requires a character-range command with a working `sed -n '<N>p' "<file>" | cut -c<start>-<end>` example, and advances continuation strictly to the **next** line (`start_line = from + 1`, or omits `start_line` on the final line) so following continuation notes always moves forward and terminates.
+- **Included Subagent Transcripts & Separate Averages in `context-report` (`lib/context-report.mjs`, `cli/turbo.mjs`)**:
+  - Subagent transcripts (`.../subagents/*.jsonl`) mark their own rows with `isSidechain: true`; `context-report` now counts those rows inside subagent files while continuing to skip `isSidechain: true` rows in main transcripts to prevent double counting, restoring accurate subagent request counts and carried costs.
+  - Reports main and subagent request counts and average context sizes separately (`mainRequests`, `subagentRequests`, `mainAvgContextTokens`, `subagentAvgContextTokens`).
+
+---
+
+## [1.10.2] — 2026-12-31
+
+### Fixed
+- **Shared 16,000-Char Budget & Exact Continuation for `read_batch` and `find_and_read` (`lib/code-analyzer.mjs`)**:
+  - Raised `readBatchSymbols` `maxTotalChars` from `14,000` to `16,000` (matching `shellReadGuard.maxChars`) and replaced the fixed `3,500`-char per-target cap with a water-filling shared budget so small targets always return whole and unused budget flows to larger ones.
+  - Updated `readSymbolSlice`, `readBatchSymbols`, and `findAndReadSymbols` truncation notices to report the exact next `start_line` and `end_line` (`continue with start_line=X, end_line=Y`), and added a consolidated `INCOMPLETE batch` summary listing every cut or unreturned target with its exact path and range.
+- **Honest `code-lens` Savings Accounting (`mcp/code-lens.mjs`, `lib/config.mjs`, `lib/usage-scanner.mjs`, `ui/index.html`)**:
+  - Stopped inflating `totalSavedTokens` with whole-file hypotheticals across `read_batch`, `find_and_read`, `read_symbol`, `file_outline`, and `query_log`.
+  - Explicit line ranges credit `0` (`sed -n` returns the same text); truncated or incomplete lookups credit `0`; clean non-truncated symbol/outline lookups record avoided whole-file reads separately under `estimatedAvoidedTokens` / `avoidedByKind` (outside `totalSavedTokens`).
+  - Existing historical `totals.json` numbers are preserved without rewriting and labeled in the dashboard as including older estimates (`Tokens Saved (incl. older est.)`), alongside the separate `Est. avoided reading` breakdown.
+- **Shared Per-Context Handoff Deduplication in `auto-router` (`hooks/auto-router.mjs`, `hooks/post-tool-monitor.mjs`, `lib/transcript-tail.mjs`)**:
+  - `auto-router.mjs` now shares `warnedContextLevels` with `post-tool-monitor.mjs` via the per-context atomic lock in `lib/context-store.mjs`, so each context-size handoff tier (`250k` / `320k` or `60%` / `80%`) fires at most once per context across **both** hooks and re-arms cleanly after compaction (while explicit task-switch hints may still appear).
+
+### Added
+- **`claude-turbo context-report --since <date>` & Code-Lens Read Ratio (`lib/context-report.mjs`, `cli/turbo.mjs`)**:
+  - Added `--since <date>` (ISO date/timestamp or relative window like `24h` / `7d` / `today`) to filter transcripts and entries cleanly, plus `Read Ratio` reporting `code-lens` code reads vs read-only shell reads (`codeLensReadCalls / shellReadCalls` and `%` share) to track real adoption over time.
+
+---
+
+## [1.10.1] — 2026-12-31
+
+### Fixed
+- **Token-Based Handoff Thresholds for 1M-Window Models (`config.default.json`, `hooks/post-tool-monitor.mjs`, `hooks/auto-router.mjs`, `hooks/statusline.mjs`)**:
+  - Added `autoWorkflows.handoffContextTokens` (default `[250000, 320000]`) and fired handoff advice at **whichever comes first** — the token threshold or the percentage threshold (`60%` / `80%`) — so 1M-window models fire before Claude Code's ~367k auto-compact while 200k-window models continue firing at 60% / 80%. Each tier fires once per context and re-arms after compaction; `auto-router.mjs` and `statusline.mjs` apply the same token-or-percent rule without changing the auto-compact window.
+- **Accurate File Path & Real Line Numbers in `INCOMPLETE` Notices (`lib/shell-read.mjs`)**:
+  - Added `resolveSingleFileSource()` so single-file commands with an exact 1:1 start line (`cat`, `head`, or a single `sed -n A,Bp`, including `cd <dir> && ...`) cite the real file path and real next file line (e.g., `sed -n 500,1100p a.txt` trimmed after 326 lines reports `a.txt L500-L825` and `read_batch (path="a.txt", start_line=826)` instead of `327`).
+  - All other commands (multi-file reads, multi-range `sed`, pipes such as `sed | cut` and `grep | head`, `tail`, `grep`) refer strictly to `"output lines"`, omit `start_line` / `read_batch`, and advise a narrower command or one rerun.
+- **Atomic Per-Context Locking for Parallel Hooks (`lib/context-store.mjs`, `hooks/post-tool-monitor.mjs`, `hooks/pre-tool-guard.mjs`, `hooks/pre-compact.mjs`)**:
+  - Added `withContextLock()` and `updateContextState()` using atomic directory locks (`mkdirSync`, matching `withTotalsLock`) with short timeout and stale-lock recovery so parallel `PostToolUse`, `PreToolUse`, and `PreCompact` hooks never lose rerun entries or image counts (verified 10/10 rounds on Windows with 8 parallel trims/reruns and 12 parallel images).
+  - Lock is held **only** around fast `.ctx.json` state updates — never while reading transcripts, reading/outlining source files, or writing logs — and fails open cleanly returning tool output **untrimmed** if the lock cannot be acquired.
+- **No False Savings on Claude Code Persisted Outputs (`hooks/post-tool-monitor.mjs`)**:
+  - Added `isPersistedToolOutput()` detecting `persistedOutputPath`, `persistedOutputSize`, `<persisted-output>`, and combined `stdout + stderr` exceeding Claude Code's 30k persistence limit (`BASH_MAX_OUTPUT_LENGTH` / `30000`).
+  - Skips trimming, savings credits, log writes, and rerun entries in **both** `shell-read` and `cmd-compress` paths when Claude Code has already persisted output to a 2 KB preview, and fixed `extractRawShellText()` so stderr strings starting with `\n` do not introduce a duplicate newline.
+
+---
+
+## [1.10.0] — 2026-12-31
+
+### Added
+- **Always-Loaded `code-lens` Core Tools & Server `instructions` (`mcp/code-lens.mjs`)**:
+  - Added `_meta: { "anthropic/alwaysLoad": true }` strictly to `find_and_read` and `read_batch` (leaving all 20 other tools deferred via `ToolSearch` so startup schema cost stays tiny — ~335 tokens total including `instructions` vs ~2,161 tokens for all 22 tools).
+  - Added concise 399-char `instructions` to the MCP `initialize` response guiding Claude to prefer `find_and_read` / `read_batch` over `grep` + `sed`/`cat`/`head`/`tail`.
+- **Non-Silent Read-Only Shell Read/Search Context Reducer (`lib/shell-read.mjs`, `hooks/post-tool-monitor.mjs`, `config.default.json`)**:
+  - Dedicated strict classifier for commands built solely from read-only read/search parts (`cd`, `;`, `&&`, `|`, `|| true`, `VAR=...`, `echo`, `sed -n`, `cat`, `head`, `tail`, `cut`, `grep`, `rg`, `Get-Content`, `Select-String`, `git show <rev>:<path>`), leaving any write, script, failed command, image output, or unrecognized command completely untouched.
+  - **Exact-repeat deduplication**: replaces identical repeated shell outputs in the same context with a short note naming the earlier command.
+  - **File-grouped oversized search**: groups multi-file search hits by file, caps matches per file, and explicitly states omitted match and file counts.
+  - **Oversized read capping (replay-tuned default: `maxChars: 16000`, `searchMaxChars: 12000`, `minTrimSavingsChars: 2500`)**: preserves whole lines from the start (preserving CRLF & Unicode) and appends an explicit **INCOMPLETE** notice naming the missing line range and how to fetch it (`read_batch`, narrower range, or rerun).
+  - **Zero-retry-loop escape hatch with honest refund**: rerunning the exact same command immediately returns the full output untouched and subtracts any previously credited savings from `totals.json`.
+  - Runs purely in `PostToolUse` via `updatedToolOutput` with the exact original Bash/PowerShell response shape — zero `PreToolUse` command rewriting.
+- **Shared Subagent-Isolated Context Store (`lib/context-store.mjs`, `hooks/pre-tool-guard.mjs`, `hooks/pre-compact.mjs`)**:
+  - Keys all read history, shell output hashes, warning flags, and image counters by `(session_id + agent_id)` so subagents are never told a file or command output was "already read" because the main chat saw it.
+  - `PreCompact` clears **only** the compacted context's state (never touching sibling subagents or the main chat when a subagent compacts).
+  - Stores only SHA-256 hashes and short redacted command labels — never raw command output text or secrets.
+- **Real Context-Size Handoff Advisor via Tail-Only Transcript Reader (`lib/transcript-tail.mjs`, `hooks/post-tool-monitor.mjs`)**:
+  - Reads backwards in 128 KB chunks from the tail of `transcript_path` (resolving 550 MB+ transcripts in `< 1 ms`) to compute real context size (`input_tokens + cache_creation_input_tokens + cache_read_input_tokens`).
+  - Never applies the main session's transcript size to a subagent; automatically re-arms after `compact_boundary` or compaction drops; suggests `/handoff` at task boundaries and always asks before `/clear` without lowering auto-compact.
+- **Non-Blocking Image Build-Up Guard (`hooks/post-tool-monitor.mjs`, `hooks/hooks.json`, `cli/turbo.mjs`)**:
+  - Extended `PostToolUse` matcher to cover `Read`, browser (`mcp__claude-in-chrome__.*`, `mcp__Claude_Browser__.*`), and computer-use (`mcp__computer-use__.*`) image results.
+  - Counts images since the last compaction and emits one short notice at 10 images and every 15 thereafter (`25`, `40`, ...) advising text reads, crops/scaled screenshots, and subagent text verdicts — never blocking or altering images.
+- **Plugin Noise Reduction (`hooks/post-tool-monitor.mjs`, `hooks/auto-router.mjs`, `hooks/session-orient.mjs`)**:
+  - Fires `"Large output"` at most once per context and never when `shell-read` or `cmd-compress` already handled the output.
+  - Skips `auto-router` workflow hints on subagent prompts (`agent_id` / `is_subagent`) and system/task-notification XML envelopes (`<task-notification>`, `<system-reminder>`, `<teammate-message>`).
+  - Shortened `SessionStart` output while keeping handoff, local LLM, and cockpit lines intact.
+- **Honest Carried-Cost Telemetry CLI (`claude-turbo context-report`, `lib/context-report.mjs`, `cli/turbo.mjs`, `lib/config.mjs`)**:
+  - Streams JSONL transcripts line by line to report measured average and peak context, compactions, `code-lens` tool calls, repeated shell outputs, images loaded, and **estimated carried cost by tool** (`est_output_tokens x later_requests_before_compaction`) with explicit estimate labels.
+  - Supports negative savings refunds in `totals.json` whenever an escape-hatch rerun re-fetches previously trimmed output.
+
+---
+
 ## [1.9.4] — 2026-12-30
 
 ### Fixed

@@ -5,30 +5,7 @@
 // keeps decisions, rejected dead-ends, modified files, and next actions crisp.
 
 import { execSync } from "node:child_process";
-import fs from "node:fs";
-import path from "node:path";
-import { getStateDir } from "../lib/config.mjs";
-
-function clearReadHistoryOnCompaction(sessionId) {
-  try {
-    const dir = path.join(getStateDir(), "sessions");
-    if (!fs.existsSync(dir)) return;
-    if (sessionId) {
-      const safeId = String(sessionId).replace(/[^a-zA-Z0-9_-]/g, "_").slice(0, 64);
-      const target = path.join(dir, `${safeId}-reads.json`);
-      if (fs.existsSync(target)) fs.unlinkSync(target);
-      return;
-    }
-    // If session_id wasn't provided, clear all *-reads.json so post-compact Claude is never blocked from re-reading
-    for (const ent of fs.readdirSync(dir)) {
-      if (ent.endsWith("-reads.json")) {
-        try { fs.unlinkSync(path.join(dir, ent)); } catch {}
-      }
-    }
-  } catch {
-    // never disrupt compaction
-  }
-}
+import { clearContextOnCompaction } from "../lib/context-store.mjs";
 
 async function readStdin() {
   const chunks = [];
@@ -50,8 +27,10 @@ async function main() {
     const payload = raw.trim() ? JSON.parse(raw) : {};
     const cwd = payload.cwd || process.cwd();
 
-    // Clear per-session Read history on compaction so post-compact Claude can re-read files cleanly
-    clearReadHistoryOnCompaction(payload.session_id);
+    // Clear ONLY this compacted context's state (session_id + agent_id) so post-compact reads,
+    // shell repeat hashes, image count, large-output flag & handoff advice re-arm cleanly
+    // without disturbing sibling subagents or parent chat.
+    clearContextOnCompaction(payload.session_id, payload.agent_id || null);
 
     const porcelain = safeExec("git status -b --porcelain=v1", cwd);
     const diffStat = safeExec("git diff --stat", cwd);

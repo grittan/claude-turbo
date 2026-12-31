@@ -9,6 +9,7 @@ import { runBloatAudit } from "../lib/bloat-auditor.mjs";
 import { compressOutput } from "../lib/cmd-compress.mjs";
 import { buildRepoMap, extractOutline, findAndReadSymbols, formatOutline, readSymbolSlice } from "../lib/code-analyzer.mjs";
 import { PLUGIN_ROOT, TURBO_VERSION, estimateTokens, getStateDir, pruneStaleSessions, resetAllMetrics, rotateMetricsIfNeeded } from "../lib/config.mjs";
+import { generateContextReport } from "../lib/context-report.mjs";
 import { applyModeAction, updateLocalLlmAction } from "../lib/dashboard-actions.mjs";
 import { runDoctorChecks } from "../lib/doctor.mjs";
 import { ensureDashboardRunning } from "../lib/ensure-dashboard.mjs";
@@ -169,7 +170,7 @@ function buildResolvedHooks(installRoot = PLUGIN_ROOT) {
     ],
     PostToolUse: [
       {
-        matcher: "Bash|PowerShell|Read|Grep|Edit|Write",
+        matcher: "Bash|PowerShell|Read|Grep|Edit|Write|mcp__claude-in-chrome__.*|mcp__Claude_Browser__.*|mcp__computer-use__.*|mcp__.*screenshot.*|mcp__.*browser.*",
         hooks: [{ type: "command", command: `node "${root}/hooks/post-tool-monitor.mjs"`, timeout: 5 }],
       },
     ],
@@ -1170,6 +1171,56 @@ async function cmdUi(flags) {
   }
 }
 
+async function cmdContextReport(flags = {}) {
+  const report = await generateContextReport({
+    claudeDir: typeof flags["claude-dir"] === "string" ? flags["claude-dir"] : undefined,
+    limit: flags.limit ? Number(flags.limit) : undefined,
+    since: typeof flags.since === "string" ? flags.since : undefined,
+  });
+  if (flags.json) {
+    console.log(JSON.stringify(report, null, 2));
+    return;
+  }
+
+  console.log(`⚡ claude-turbo v${report.version} Context & Carried-Cost Report\n`);
+  if (report.since) {
+    console.log(`Since          : >= ${report.since}`);
+  }
+  console.log(`Transcripts    : ${report.filesScanned} JSONL (${report.mainTranscripts} main, ${report.subagentTranscripts} subagents)`);
+  console.log(
+    `Requests       : ${report.requests.toLocaleString()} (${(report.mainRequests || 0).toLocaleString()} main, ${(report.subagentRequests || 0).toLocaleString()} subagent) | Compactions: ${report.compactions}`
+  );
+  console.log(
+    `Context Size   : main avg ${fmtTok(report.mainAvgContextTokens || 0)} | subagent avg ${fmtTok(report.subagentAvgContextTokens || 0)} | peak ${fmtTok(report.peakContextTokens)}${report.peakModel ? ` (${report.peakModel})` : ""} [measured from API usage]`
+  );
+  console.log(
+    `Bash Output    : ${(report.bashChars.total / 1e6).toFixed(2)}M chars (${(report.bashChars.readSearch / 1e6).toFixed(2)}M / ${report.bashChars.readSearchPct}% read/search)`
+  );
+  console.log(
+    `Exact Repeats  : ${report.repeatedShellOutputs.count} repeated shell outputs (~${(report.repeatedShellOutputs.chars / 1e6).toFixed(2)}M chars / ~${fmtTok(report.repeatedShellOutputs.estTokens)} est. tokens, ${report.repeatedShellOutputs.pctOfBashChars}% of Bash)`
+  );
+  console.log(`Images Loaded  : ${report.imagesReturned.toLocaleString()}`);
+
+  const clEntries = Object.entries(report.codeLensCalls).sort((a, b) => b[1] - a[1]);
+  console.log(
+    `code-lens Calls: ${report.codeLensTotalCalls}` +
+      (clEntries.length > 0 ? ` (${clEntries.map(([k, v]) => `${k}: ${v}`).join(", ")})` : " (none yet)")
+  );
+  const ra = report.readAdoption || { codeLensReadCalls: 0, shellReadCalls: 0, ratio: 0, codeLensSharePct: 0 };
+  const ratioStr = ra.ratio === null ? "∞:1" : `${ra.ratio}:1`;
+  console.log(
+    `Read Ratio     : ${ra.codeLensReadCalls} code-lens reads / ${ra.shellReadCalls} shell reads (${ratioStr} · ${ra.codeLensSharePct}% code-lens share)`
+  );
+
+  console.log(`\nEstimated Carried Cost by Tool (output_tokens_est x later_requests_before_compaction):`);
+  console.log(`  Note: ${report.carriedCostNote}`);
+  for (const row of report.carriedByTool) {
+    console.log(
+      `  - ${row.tool.padEnd(23)} ${String(row.sharePct.toFixed(1) + "%").padStart(6)} | ~${fmtTok(row.carriedTokensEst).padStart(7)} carried est. | ${String(row.calls).padStart(5)} calls (~${fmtTok(row.rawTokensEst)} raw est.)`
+    );
+  }
+}
+
 function showHelp() {
   console.log(`⚡ claude-turbo — Token Optimizer & Live Usage Cockpit for Claude Code
 
@@ -1179,6 +1230,7 @@ Usage:
 Commands:
   ui [--port 4319] [--open]       Launch the live Token Usage & Remaining-Quota Web Dashboard
   stats [--json] [--reset]        Print current usage, remaining quota, and tokens saved
+  context-report [--since <date>] [--json]  Stream transcripts: context size, repeats, read ratio & carried cost
   llm status|config|setup|ask     Configure, generate 1-click Ollama worker installer, or test local/LAN LLM
   audit [--project <dir>] [--json] Audit fixed startup tokens (CLAUDE.md, skills, agents & unused 30d MCPs)
   remember "<note>" [--list]      Save/list cross-session architectural notes for the current repo
@@ -1206,6 +1258,7 @@ async function main() {
   if (sub === "install") return cmdInstall(flags);
   if (sub === "uninstall") return cmdUninstall(flags);
   if (sub === "stats") return cmdStats(flags);
+  if (sub === "context-report") return await cmdContextReport(flags);
   if (sub === "llm") return await cmdLlm(flags);
   if (sub === "audit") return cmdAudit(flags);
   if (sub === "remember") return cmdRemember(flags);

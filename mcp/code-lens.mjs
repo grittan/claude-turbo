@@ -42,6 +42,11 @@ const SERVER_INFO = {
   version: TURBO_VERSION,
 };
 
+const SERVER_INSTRUCTIONS =
+  "Use find_and_read instead of grep+sed/cat when locating a symbol or pattern and reading its body in one turn. " +
+  "Use read_batch instead of chained sed -n, cat, head, or tail when reading 1-8 symbols or line ranges across files. " +
+  "Both skip lockfiles/binaries and keep context small. Other code-lens tools (file_outline, impact_map, query_log, local_offload, show_dashboard) load on demand via ToolSearch.";
+
 export const DASHBOARD_UI_URI = "ui://claude-turbo/dashboard";
 const DASHBOARD_HTML_PATH = path.join(PLUGIN_ROOT, "ui", "index.html");
 
@@ -102,17 +107,18 @@ const TOOLS = [
   },
   {
     name: "find_and_read",
-    description: "Search for a symbol/pattern and return matching symbol bodies in ONE fast turn (replaces search+outline+read).",
+    description: "Find symbol/pattern and return matching symbol bodies in 1 turn. Prefer over grep+sed/cat.",
     inputSchema: {
       type: "object",
       properties: {
-        query: { type: "string", description: "Symbol name or search string." },
-        path: { type: "string", description: "Search root dir (default cwd)." },
-        file_glob: { type: "string", description: "Optional glob (e.g. '*.ts,*.mjs')." },
-        max_matches: { type: "integer", description: "Max symbol matches to return (1-6, default 3)." },
+        query: { type: "string", description: "Symbol or text." },
+        path: { type: "string", description: "Dir (default cwd)." },
+        file_glob: { type: "string", description: "Glob (e.g. '*.ts')." },
+        max_matches: { type: "integer", description: "Max bodies (1-6, default 3)." },
       },
       required: ["query"],
     },
+    _meta: { "anthropic/alwaysLoad": true },
   },
   {
     name: "smart_search",
@@ -144,7 +150,7 @@ const TOOLS = [
   },
   {
     name: "read_batch",
-    description: "Read 1-8 symbols/line ranges across multiple files in ONE call (cuts multi-turn context cost up to 75%).",
+    description: "Read 1-8 symbols or line slices across files in 1 call. Prefer over chained sed/cat/head.",
     inputSchema: {
       type: "object",
       properties: {
@@ -164,6 +170,7 @@ const TOOLS = [
       },
       required: ["targets"],
     },
+    _meta: { "anthropic/alwaysLoad": true },
   },
   {
     name: "git_brief",
@@ -504,14 +511,14 @@ async function handleToolCall(name, args = {}) {
         regex: Boolean(args.regex),
         maxMatches: args.max_matches,
       });
-      const saved = Math.max(0, estimateTokens(res.rawChars) - estimateTokens(res.compressedChars));
-      if (res.ok && saved > 50) {
+      // Saved command logs were already omitted by cmd-compress; track avoided raw-log reads separately (savedTokens: 0).
+      const avoided = Math.max(0, estimateTokens(res.rawChars) - estimateTokens(res.compressedChars));
+      if (res.ok && avoided > 50 && !res.truncated) {
         recordMetric({
           kind: "mcp_query_log",
           file: res.logName || "cmd.log",
-          rawTokens: estimateTokens(res.rawChars),
-          compressedTokens: estimateTokens(res.compressedChars),
-          savedTokens: saved,
+          savedTokens: 0,
+          estimatedAvoidedTokens: avoided,
         });
       }
       return { isError: !res.ok, content: [{ type: "text", text: res.text }] };
@@ -555,14 +562,15 @@ async function handleToolCall(name, args = {}) {
         includeImports: args.include_imports ?? true,
       });
       const text = formatOutline(outline, 6000, content);
-      const saved = Math.max(0, estimateTokens(content) - estimateTokens(text));
-      if (saved > 50) {
+      const isTruncated = text.includes("outline truncated");
+      const avoided = Math.max(0, estimateTokens(content) - estimateTokens(text));
+      // Do not inflate totalSavedTokens with whole-file hypotheticals; record non-truncated avoided reads separately.
+      if (!isTruncated && avoided > 50) {
         recordMetric({
           kind: "mcp_outline",
           file: path.basename(target),
-          rawTokens: estimateTokens(content),
-          compressedTokens: estimateTokens(text),
-          savedTokens: saved,
+          savedTokens: 0,
+          estimatedAvoidedTokens: avoided,
         });
       }
       return { content: [{ type: "text", text }] };
@@ -595,15 +603,19 @@ async function handleToolCall(name, args = {}) {
         endLine: args.end_line ?? null,
         contextLines: args.context_lines ?? 2,
       });
-      const saved = Math.max(0, estimateTokens(content) - estimateTokens(slice.text));
-      if (slice.found && saved > 50) {
+      // Explicit line ranges credit 0 (sed -n returns the same text).
+      // Non-truncated symbol lookups record avoided whole-file reading separately (outside totalSavedTokens).
+      const isSymbolLookup = Boolean(args.symbol) && args.start_line == null && args.end_line == null;
+      const avoided = isSymbolLookup && slice.found && !slice.truncated
+        ? Math.max(0, estimateTokens(content) - estimateTokens(slice.text))
+        : 0;
+      if (avoided > 50) {
         recordMetric({
           kind: "mcp_read_symbol",
           file: path.basename(target),
-          symbol: args.symbol || `L${slice.startLine}-${slice.endLine}`,
-          rawTokens: estimateTokens(content),
-          compressedTokens: estimateTokens(slice.text),
-          savedTokens: saved,
+          symbol: args.symbol,
+          savedTokens: 0,
+          estimatedAvoidedTokens: avoided,
         });
       }
       return { isError: !slice.found, content: [{ type: "text", text: slice.text }] };
@@ -619,14 +631,16 @@ async function handleToolCall(name, args = {}) {
         fileGlob: args.file_glob ?? null,
         maxMatches: args.max_matches ?? 3,
       });
-      const saved = Math.max(0, estimateTokens(res.rawChars) - estimateTokens(res.compressedChars));
-      if (res.matchCount > 0 && saved > 50) {
+      // Never inflate totalSavedTokens or credit truncated/missing text; track clean symbol lookup avoided reads separately.
+      const avoided = res.matchCount > 0 && !res.truncated
+        ? Math.max(0, estimateTokens(res.rawChars) - estimateTokens(res.compressedChars))
+        : 0;
+      if (avoided > 50) {
         recordMetric({
           kind: "mcp_find_and_read",
           file: String(args.query || "").slice(0, 48),
-          rawTokens: estimateTokens(res.rawChars),
-          compressedTokens: estimateTokens(res.compressedChars),
-          savedTokens: saved,
+          savedTokens: 0,
+          estimatedAvoidedTokens: avoided,
         });
       }
       return { content: [{ type: "text", text: res.text }] };
@@ -658,14 +672,17 @@ async function handleToolCall(name, args = {}) {
 
     if (name === "read_batch") {
       const batch = readBatchSymbols(args.targets, resolveTargetPath);
-      const saved = Math.max(0, estimateTokens(batch.rawChars) - estimateTokens(batch.compressedChars));
-      if (saved > 50) {
+      // Explicit line ranges credit 0 (sed -n returns the same text); truncated batches credit 0.
+      // Clean non-truncated symbol lookups record estimated avoided whole-file reading separately (outside totalSavedTokens).
+      const avoided = !batch.truncated && !batch.explicitRangeOnly
+        ? estimateTokens(batch.symbolAvoidedChars || 0)
+        : 0;
+      if (avoided > 50) {
         recordMetric({
           kind: "mcp_read_batch",
           file: `${Array.isArray(args.targets) ? args.targets.length : 0} targets`,
-          rawTokens: estimateTokens(batch.rawChars),
-          compressedTokens: estimateTokens(batch.compressedChars),
-          savedTokens: saved,
+          savedTokens: 0,
+          estimatedAvoidedTokens: avoided,
         });
       }
       return { content: [{ type: "text", text: batch.text }] };
@@ -950,6 +967,7 @@ async function handleMessage(msg) {
         },
       },
       serverInfo: SERVER_INFO,
+      instructions: SERVER_INSTRUCTIONS,
     });
     return;
   }

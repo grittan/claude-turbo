@@ -8,7 +8,7 @@ Pure Node.js (`>=18`) — works natively on **Windows, macOS, and Linux** with n
 
 ---
 
-## ✨ Everything `claude-turbo` Does (v1.9)
+## ✨ Everything `claude-turbo` Does (v1.10)
 
 ### 1. User-Friendly Live Cockpit, 1-Click Offload Workbench, Built-In Browser & Bloat Auditor
 - **🚀 1-Click Offload Workbench, 🤖 Auto-Offload & `Tokens Saved with Local LLM` KPI (`🚀 Offload` / Shortcut `F`, `🖥️ Local LLM` / Shortcut `O`, `node cli/turbo.mjs llm`)**: Click **`🚀 Offload`** right on the Dashboard toolbar to summarize bulky files, diagnose saved command logs, draft code/tests, or ask coding questions directly on your Local/LAN Ollama (`:11434`) or LM Studio (`:1234`) GPU for **0 Claude tokens** — then copy or send the compact brief straight into Claude. Enable **`🤖 Auto-Offload`** to automatically route multi-file summaries, saved command logs, and boilerplate drafts to your LAN GPU, and track exact savings live in the dedicated **`Tokens Saved with Local LLM`** KPI card and Mini-HUD counter (SSRF-safe LAN-only blocking cloud metadata `169.254.x.x` + unconditional Secret Guard across all prompts, files & logs). Includes **1-click setup buttons** right inside `🖥️ Local LLM`: **`⚡ Auto-Install on This PC`**, **`⬇ 2nd-PC Setup (.bat)`**, **`⬇ Mac/Linux (.sh)`**, **`🛡 LAN Firewall (.bat)`**, and **`📋 Copy Cmd`** with a curated VRAM-labeled coding model picker (`3B` for 4–6 GB VRAM up to `32B` for 24 GB VRAM).
@@ -24,7 +24,7 @@ Pure Node.js (`>=18`) — works natively on **Windows, macOS, and Linux** with n
 - **In-Terminal Live Status Bar (`statusLine`)**: Displays active mode icon (`🛡`/`⚡`/`🪶`), model, context bar + tokens left, proactive `⚠ /handoff` alert, 5h/7d quota + reset countdown, live **`🔥` prompt-cache TTL**, lifetime tokens saved, and session cost.
 
 ### 2. Fast Local Code-Intelligence, Saved-Log & Local-LLM MCP Server (`code-lens`)
-10 ultra-lean, cached, token-budgeted tools (+ 11 hidden app-only UI tools adding 0 LLM startup tokens):
+10 ultra-lean, cached, token-budgeted tools (+ 11 hidden app-only UI tools adding 0 LLM startup tokens). `find_and_read` and `read_batch` carry `_meta: { "anthropic/alwaysLoad": true }` (~335 tokens total with server `instructions`) so Claude uses them immediately without `ToolSearch`, while all other tools stay deferred:
 - `local_offload` — **0-Claude-token LAN/Local GPU worker**: sends up to 8 bulky files, truncated logs, or boilerplate drafting requests to your local/LAN Ollama or LM Studio machine and returns a tiny brief to Claude (Secret Guard enforced).
 - `find_and_read` — **1-turn compound speed tool**: searches for a symbol/pattern and returns exact matching symbol bodies in **ONE call** instead of 3 turns (`smart_search` → `file_outline` → `read_symbol`).
 - `query_log` — **Searchable compressed-log archive**: surgically queries saved truncated command logs in `~/.claude-turbo/logs/` by deduplicated error summary (`ERROR (×42)`), regex/text search, or tail — keeping raw logs out of context.
@@ -38,8 +38,9 @@ Pure Node.js (`>=18`) — works natively on **Windows, macOS, and Linux** with n
 
 ### 3. Automatic Token-Saving, Secret & Safety Hooks (Always Fail-Open)
 - **🔒 Secret & Safety Guard (`PreToolUse` on `Read|Bash|PowerShell|Grep|Edit|Write`, `code-lens` & Local LLM)**: Politely asks confirmation before reading/grepping/modifying `.env`, private keys, `.claude/.credentials.json`, `.docker/config.json`, `.config/gh/hosts.yml`, `.git-credentials`, or system `~/.ssh`/`~/.aws` directories across `Read`, `Grep`, `Edit`, `Write`, `Bash`, and `PowerShell` (including piped commands like `cat .env | head`, `Get-Content .env`, and `curl -d@.env`, while allowing `.env.example`), catches hardcoded live API keys (`AWS`, `Anthropic`, `OpenAI`, `GitHub`, `Stripe`, `Slack`, `Google AIza`, `PEM`) on `Edit`/`Write` and across ALL Local/LAN LLM offload payloads, blocks catastrophic `rm -rf /` / `rm --recursive --force /`, and asks confirmation on `rm -rf ~/Documents`, `git push -f` / `--force` (allowing `--force-with-lease`), `git reset --hard`, `git clean -fd`, `curl | sh`, and `DROP TABLE`.
-- **Permission-Safe Fast-Path Large-File & Duplicate-Read Guard**: Blocks lockfiles, minified bundles, and project-relative `build`/`dist`/`target` artifacts while **always allowing images (`.png`/`.jpg`/`.webp`/etc.) and `.pdf` files**; auto-outlines >400-line files (capped at 80-line preview + full outline) **without bypassing your permission prompts**; only deduplicates previous full reads and automatically clears per-session read history on `PreCompact`.
-- **Permission-Safe Unbounded `Grep` Guard & Expanded `Bash` Compression**: Auto-caps unbounded `Grep` at `head_limit=50` without auto-approving or inflating savings counts, blocks standalone `cat`/`Get-Content` dumps of huge/noisy files, and compresses tests (`vitest`/`jest`/`pytest`/`playwright`/`cargo`/`go`/`flutter`/`swift`), `git diff`/`git show`/`git log` (rejecting `--output` / `-c` write flags), `gh pr/issue/run`, `ls`/`dir`/`tree`, `docker`/`kubectl` logs & tables, read-only `curl` GET JSON payloads (rejecting `-d`, `--json`, `-XDELETE`, `-so`, etc.), linters, package installs, safe builds (preserving earlier warnings while rejecting `make deploy`), `cd <dir> && <cmd>`, and `2>&1` — always preserving Claude Code's normal permission rules.
+- **Permission-Safe Large-File, Subagent-Isolated Duplicate-Read & Read-Only Shell Context Guards**: Blocks lockfiles, minified bundles, and project-relative `build`/`dist`/`target` artifacts while **always allowing images and `.pdf` files**; keys all read/output history by `(session_id + agent_id)` with atomic per-context directory locks (`mkdirSync`) so parallel hooks never lose state and subagents never inherit main-chat "already read" state; deduplicates exact repeated read-only shell outputs (`sed -n`, `cat`, `head`, `tail`, `cut`, `grep`, `rg`, `Get-Content`, `Select-String`), groups oversized multi-file searches by file, and marks oversized shell reads explicitly **INCOMPLETE** (default `16k` chars + `2.5k` min-savings floor, citing real file paths/line numbers for single-file `cat`/`head`/`sed -n A,Bp` and `"output lines"` for piped/multi-file/multi-range commands) with a 1-rerun full-output escape hatch that refunds saved-token metrics and skips outputs Claude Code already persisted (`>30k` `<persisted-output>`).
+- **Tail-Only Real Context Handoff, Non-Blocking Image Build-Up Guard & Low-Noise Hooks**: Reads only the tail of `transcript_path` (`< 1 ms` even on 500 MB+ transcripts) for accurate `/handoff` advice firing at whichever comes first — token thresholds (`[250k, 320k]` default for 1M-window models) or context `%` (`60%`/`80%` for 200k-window models) — re-arming after compaction and never applying main context size to subagents; counts images across `Read`, browser, and computer-use tools (one short tip at 10 images, then every 15, without blocking or altering images), suppresses `auto-router` hints on subagent/system envelopes, and fires `"Large output"` at most once per context.
+- **Permission-Safe Unbounded `Grep` Guard & Expanded `Bash`/`PowerShell` Compression**: Auto-caps unbounded `Grep` at `head_limit=50` without auto-approving or inflating savings counts, compresses tests (`vitest`/`jest`/`pytest`/`playwright`/`cargo`/`go`/`flutter`/`swift`), `git diff`/`git show`/`git log`, `gh pr/issue/run`, `ls`/`dir`/`tree`, `docker`/`kubectl` logs & tables, read-only `curl` GET JSON payloads, linters, package installs, and safe builds in `PostToolUse` (`updatedToolOutput`) — zero `PreToolUse` command rewriting so Claude Code's permission rules always match verbatim.
 - **Cross-Session Project Memory, Prompt Optimizer & Repo Generator**: Auto-learns verified working `test`/`lint`/`build` commands, frequently edited **Hot Files**, and custom architectural notes (`node cli/turbo.mjs remember "<note>"`), optimizes & secret-scans draft prompts locally (`node cli/turbo.mjs optimize "<prompt>"`), and generates lean per-repo `CLAUDE.md` files (`node cli/turbo.mjs init-project`).
 
 ### 4. Automatic Smart Workflows (Granular Controls + Always Asks Before `/clear`)
@@ -56,6 +57,10 @@ Toggle each workflow individually and tune thresholds live from the UI:
 ---
 
 ## 📸 Feature Gallery
+
+### 1-Click Local / LAN LLM Offload Workbench (`🚀 Offload` / Shortcut `F`)
+Summarize up to 8 bulky files, diagnose saved command logs, draft code/tests, or ask coding questions directly on your Local/LAN GPU for **0 Claude tokens** (Secret Guard blocks `.env` and API keys automatically), then copy the crisp brief into Claude.
+![1-Click Local / LAN LLM Offload Workbench](assets/feature-offload-workbench.png)
 
 ### 1-Click Local / LAN LLM Offload Worker Setup (`🖥️ Local LLM` / Shortcut `O`)
 Turn this PC or a second GPU computer on your LAN into a **0-Claude-token** Ollama or LM Studio offload worker with 1-click setup buttons (**`⚡ Auto-Install on This PC`**, downloadable **`⬇ 2nd-PC Setup (.bat)`** / **`⬇ Mac/Linux (.sh)`**, and **`📋 Copy Cmd`**), curated VRAM-labeled coding models, live connection testing, and strict LAN-only + Secret Guard protection.
@@ -95,7 +100,7 @@ See remaining context, 5h/7d reset countdowns, and tokens saved right inside Cla
 
 ---
 
-## 📊 Measured Token Reduction Benchmark (v1.9)
+## 📊 Measured Token Reduction Benchmark (v1.10)
 
 Run `node cli/turbo.mjs benchmark` on any repo to measure your own savings across all 8 built-in scenarios:
 
@@ -110,17 +115,17 @@ Run `node cli/turbo.mjs benchmark` on any repo to measure your own savings acros
 | **Repeated Timestamped Server/Container Logs** (151 lines) | ~2.3k | ~62 | **97% saved** |
 | **Large JSON API Payload** (120 records via `curl` GET) | ~6.7k | ~65 | **99% saved** |
 
-### Real-World End-to-End Session Reduction
-- **Everyday coding (`🛡 Balanced` mode)**: **~35%–55% fewer total tokens** across a full session.
-- **Large repos, debugging, or `⚡ Max Savings` mode** *(with `code-lens` + Haiku `scout`/`verifier` + `/handoff`)*: **~55%–75% fewer total tokens** *(and up to **80%+ cost/quota savings** when offloading exploration & tests from Opus/Sonnet to Haiku)*.
-- **Light Q&A / tiny single-file edits**: **~10%–25% fewer tokens** *(from ~40% leaner startup schemas/rules and cache hygiene)*.
+### Real-World End-to-End Session Reduction (Honest Breakdown)
+- **Passive shell-read trimming alone** *(replayed across real multi-compaction sessions)*: cuts **~9.8% of raw Bash output** and **~7.3% of carried Bash cost**, which equals **~1.2%–1.6% of total cache-read tokens** (because most carried cache-read tokens come from conversation history, images, and non-read commands).
+- **Combined workflow savings** *(using always-loaded `code-lens` `find_and_read` / `read_batch` instead of repeated shell dumps + Haiku `scout`/`verifier` + token-threshold `/handoff` at `250k`/`320k` + Local/LAN LLM offload)*: **~35%–55% fewer total tokens** in everyday coding (`🛡 Balanced`), and **~55%–75%** in heavy multi-file exploration/debugging (`⚡ Max Savings`).
+- **Light Q&A / tiny single-file edits**: **~10%–25% fewer tokens** *(from leaner startup schemas/rules and cache hygiene)*.
 
 ---
 
 ## 🚀 Quick Start
 
 ### Option 1 — One-Click Installer (Recommended)
-Download **`claude-turbo-v1.9.4.zip`** from the [Releases page](https://github.com/grittan/claude-turbo/releases), extract it anywhere, and run:
+Download **`claude-turbo-v1.10.3.zip`** from the [Releases page](https://github.com/grittan/claude-turbo/releases), extract it anywhere, and run:
 
 - **Windows**: Double-click **`install.bat`** *(auto-detects or offers 1-click `winget` install of Node.js 18+ LTS, **asks where you want to install** — defaults to `%LOCALAPPDATA%\claude-turbo` or press **`B`** to browse for any folder — copies the clean runtime there so you can delete the downloaded zip, installs globally for Claude Code + Claude Desktop, runs health check, optionally adds Desktop shortcuts, and launches the live dashboard)*.
 - **macOS / Linux**:
@@ -170,6 +175,7 @@ node cli/turbo.mjs llm share          # Show this PC's LAN URL & connect command
 node cli/turbo.mjs llm status         # Check local/LAN Ollama or LM Studio worker & installed models
 node cli/turbo.mjs llm config --url http://192.168.1.50:11434 --model qwen2.5-coder:14b --enable
 node cli/turbo.mjs stats              # Print usage, Prompt-Cache TTL, burn forecast & tokens saved
+node cli/turbo.mjs context-report [--since 2026-12-30] # Stream transcripts: context, repeats, read ratio & carried cost
 node cli/turbo.mjs audit              # Audit fixed startup tokens & unused 30d MCP servers (read-only)
 node cli/turbo.mjs remember "<note>"  # Save a persistent cross-session note for the current repo
 node cli/turbo.mjs mode max-savings   # Switch mode preset (balanced | max-savings | gentle)

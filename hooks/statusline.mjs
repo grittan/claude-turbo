@@ -85,10 +85,17 @@ async function main() {
     const mode = cfg.mode || "balanced";
     const modeIcon = mode === "max-savings" ? "⚡" : mode === "gentle" ? "🪶" : "🛡";
     const handoffPct = cfg.autoWorkflows?.handoffContextPercent ?? 60;
+    const handoffTokens =
+      Array.isArray(cfg.autoWorkflows?.handoffContextTokens) && cfg.autoWorkflows.handoffContextTokens.length > 0
+        ? Number(cfg.autoWorkflows.handoffContextTokens[0])
+        : 250_000;
 
     const parts = [];
     parts.push(`\x1b[36m${modeIcon} ${model}\x1b[0m`);
-    const handoffHint = usedPct >= handoffPct ? " \x1b[33m⚠ /handoff\x1b[0m" : "";
+    const handoffHint =
+      usedPct >= handoffPct || (Number.isFinite(handoffTokens) && handoffTokens > 0 && usedTokens >= handoffTokens)
+        ? " \x1b[33m⚠ /handoff\x1b[0m"
+        : "";
     parts.push(
       `Ctx ${colorPct(usedPct, `${makeBar(usedPct)} ${Math.round(usedPct)}%`)} (\x1b[1m${fmtK(leftTokens)} left\x1b[0m)${handoffHint}`
     );

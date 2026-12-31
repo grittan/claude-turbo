@@ -17,7 +17,11 @@ import { listSavedLogs, querySavedLog, savePrivateCommandLog, summarizeLogErrors
 import { redactSecrets } from "../lib/secret-guard.mjs";
 import { addProjectNote, formatProjectMemoryLine, readProjectMemory, recordEditedFile, recordVerifiedCommand } from "../lib/project-memory.mjs";
 import { optimizePrompt } from "../lib/prompt-optimizer.mjs";
+import { generateContextReport } from "../lib/context-report.mjs";
+import { classifyReadOnlyShellCommand, processShellReadOutput } from "../lib/shell-read.mjs";
+import { readLastContextUsageFromTail } from "../lib/transcript-tail.mjs";
 import { buildDashboardSnapshot, clearTranscriptCache, computePromptCacheTelemetry, findActiveFiveHourBlock, readDesktopPlanUsage, scanClaudeTranscripts } from "../lib/usage-scanner.mjs";
+import { isSystemOrSubagentMessage } from "../hooks/auto-router.mjs";
 import { startDashboardServer } from "../ui/server.mjs";
 
 let tmpRoot;
@@ -797,7 +801,7 @@ describe("usage-scanner & Web Dashboard UI server", () => {
       assert.match(htmlRes.headers.get("content-security-policy") || "", /frame-ancestors 'self' http:\/\/127\.0\.0\.1:\*/);
       const html = await htmlRes.text();
       assert.match(html, /What You Have Left Right Now/);
-      assert.match(html, /id="verPill">v1\.9\.4</);
+      assert.match(html, /id="verPill">v1\.10\.3</);
 
       // Verify ensureDashboardRunning detects already-live server cleanly
       const ensured = await ensureDashboardRunning({ port, noSpawn: true });
@@ -807,7 +811,7 @@ describe("usage-scanner & Web Dashboard UI server", () => {
       const snapRes = await fetch(`${url}/api/snapshot`);
       const snap = await snapRes.json();
       assert.equal(snap.hasRealData, true);
-      assert.equal(snap.version, "1.9.4");
+      assert.equal(snap.version, "1.10.3");
       assert.equal(snap.mode, "balanced");
       assert.ok(snap.promptCache && typeof snap.promptCache.status === "string");
       assert.ok(snap.plainSummary && typeof snap.plainSummary.text === "string");
@@ -855,12 +859,12 @@ describe("usage-scanner & Web Dashboard UI server", () => {
       // Verify /api/doctor & /api/audit endpoints
       const docRes = await fetch(`${url}/api/doctor`);
       const doc = await docRes.json();
-      assert.equal(doc.version, "1.9.4");
+      assert.equal(doc.version, "1.10.3");
       assert.ok(Array.isArray(doc.checks) && doc.checks.length >= 6);
 
       const auditRes = await fetch(`${url}/api/audit?demo=1`);
       const auditBody = await auditRes.json();
-      assert.equal(auditBody.version, "1.9.4");
+      assert.equal(auditBody.version, "1.10.3");
       assert.ok(auditBody.baselineTokens > 0);
       assert.ok(Array.isArray(auditBody.recommendations) && auditBody.recommendations.length > 0);
 
@@ -1203,7 +1207,7 @@ describe("v1.6.0 features: Bloat Auditor, Prompt-Cache TTL, Saved-Log Query, Ext
     );
 
     const rep = runBloatAudit({ claudeDir: fakeClaude, homeDir: fakeHome, projectDir: projDir, includeDesktop: false });
-    assert.equal(rep.version, "1.9.4");
+    assert.equal(rep.version, "1.10.3");
     assert.ok(rep.baselineTokens > 1500, "should sum bloated CLAUDE.md + MCP servers + skills + agents");
     const lens = rep.mcpServers.find((m) => m.name === "code-lens");
     const jira = rep.mcpServers.find((m) => m.name === "dormant-jira");
@@ -2211,31 +2215,22 @@ describe("v1.9.0 security, accuracy, concurrency & installer regression suite", 
     assert.match(outFail2.hookSpecificOutput.additionalContext, /Auto \/smart-debug/);
   });
 
-  test("12. PostToolUse does NOT truncate unrecognized commands (cat, sed -n, Get-Content, grep, git show blob, node script.js)", () => {
-    const stateDir = path.join(tmpRoot, "v192-no-generic-state");
+  test("12. PostToolUse leaves non-read commands and moderate reads untouched, and marks oversized shell reads INCOMPLETE with rerun escape hatch", () => {
+    const stateDir = path.join(tmpRoot, "v110-shell-read-rules-state");
     fs.mkdirSync(stateDir, { recursive: true });
     const env = { ...process.env, CLAUDE_TURBO_STATE_DIR: stateDir };
     const postScript = path.join(PLUGIN_ROOT, "hooks", "post-tool-monitor.mjs");
 
-    const long342Lines = Array.from({ length: 342 }, (_, i) => `line ${i + 1}: export const item_${i + 1} = "payload_${i + 1}";`).join("\n");
-    const cases = [
-      { tool_name: "Bash", command: "cat src/big.js" },
-      { tool_name: "Bash", command: "sed -n '1,342p' src/big.js" },
-      { tool_name: "PowerShell", command: "Get-Content src/big.js" },
-      { tool_name: "Bash", command: "grep export src/big.js" },
-      { tool_name: "Bash", command: "rg export src/" },
-      { tool_name: "Bash", command: "git show HEAD:src/big.js" },
-      { tool_name: "Bash", command: "node script.js" },
-    ];
-
-    for (const tc of cases) {
+    // 12a. Unrecognized / non-read commands (node script.js, diff -r) are NEVER truncated even at >25k chars
+    const hugeScriptOutput = Array.from({ length: 500 }, (_, i) => `row ${i + 1}: {"id":${i + 1},"payload":"non_read_output_value_${i + 1}"}`).join("\n");
+    for (const cmd of ["node script.js", "python run.py", "diff -r old/ new/"]) {
       const r = spawnSync(process.execPath, [postScript], {
         input: JSON.stringify({
           hook_event_name: "PostToolUse",
-          session_id: "sess-no-generic",
-          tool_name: tc.tool_name,
-          tool_input: { command: tc.command },
-          tool_response: { stdout: long342Lines, stderr: "", interrupted: false, isImage: false },
+          session_id: "sess-non-read",
+          tool_name: "Bash",
+          tool_input: { command: cmd },
+          tool_response: { stdout: hugeScriptOutput, stderr: "", interrupted: false, isImage: false },
         }),
         encoding: "utf8",
         env,
@@ -2243,13 +2238,74 @@ describe("v1.9.0 security, accuracy, concurrency & installer regression suite", 
       assert.equal(r.status, 0);
       if (r.stdout.trim()) {
         const parsed = JSON.parse(r.stdout);
-        assert.equal(
-          parsed.hookSpecificOutput?.updatedToolOutput,
-          undefined,
-          `PostToolUse must NEVER truncate output of "${tc.command}"`
-        );
+        assert.equal(parsed.hookSpecificOutput?.updatedToolOutput, undefined, `must NEVER alter non-read command: ${cmd}`);
       }
     }
+
+    // 12b. Moderate first-time reads/searches (<16k chars) pass through completely untouched (distinct sessions)
+    const moderate200Lines = Array.from({ length: 200 }, (_, i) => `line ${i + 1}: export const item_${i + 1} = "val_${i + 1}";`).join("\n");
+    const modCases = [
+      { tool_name: "Bash", command: "cat src/med.js" },
+      { tool_name: "Bash", command: "sed -n '1,200p' src/med.js" },
+      { tool_name: "PowerShell", command: "Get-Content src/med.js" },
+      { tool_name: "Bash", command: "grep export src/med.js" },
+      { tool_name: "Bash", command: "rg export src/" },
+      { tool_name: "Bash", command: "git show HEAD:src/med.js" },
+    ];
+    for (let idx = 0; idx < modCases.length; idx++) {
+      const tc = modCases[idx];
+      const r = spawnSync(process.execPath, [postScript], {
+        input: JSON.stringify({
+          hook_event_name: "PostToolUse",
+          session_id: `sess-mod-${idx}`,
+          tool_name: tc.tool_name,
+          tool_input: { command: tc.command },
+          tool_response: { stdout: moderate200Lines, stderr: "", interrupted: false, isImage: false },
+        }),
+        encoding: "utf8",
+        env,
+      });
+      assert.equal(r.status, 0);
+      if (r.stdout.trim()) {
+        const parsed = JSON.parse(r.stdout);
+        assert.equal(parsed.hookSpecificOutput?.updatedToolOutput, undefined, `moderate read must pass untouched: ${tc.command}`);
+      }
+    }
+
+    // 12c. Oversized read (>18.5k) emits an EXPLICIT INCOMPLETE notice (never silent truncation) and rerun returns full output untouched
+    const huge450Lines = Array.from({ length: 450 }, (_, i) => `line ${i + 1}: export const item_${i + 1} = "payload_block_value_${i + 1}";`).join("\n");
+    const rCap = spawnSync(process.execPath, [postScript], {
+      input: JSON.stringify({
+        hook_event_name: "PostToolUse",
+        session_id: "sess-oversized-read",
+        tool_name: "Bash",
+        tool_input: { command: "cat src/huge.js" },
+        tool_response: { stdout: huge450Lines, stderr: "", interrupted: false, isImage: false },
+      }),
+      encoding: "utf8",
+      env,
+    });
+    assert.equal(rCap.status, 0);
+    const outCap = JSON.parse(rCap.stdout);
+    const cappedText = outCap.hookSpecificOutput.updatedToolOutput.stdout;
+    assert.match(cappedText, /\[claude-turbo: INCOMPLETE read output/);
+    assert.match(cappedText, /read_batch/);
+    assert.ok(cappedText.length < huge450Lines.length);
+
+    // Immediate rerun of the exact same command triggers escape hatch -> full output untouched
+    const rRerun = spawnSync(process.execPath, [postScript], {
+      input: JSON.stringify({
+        hook_event_name: "PostToolUse",
+        session_id: "sess-oversized-read",
+        tool_name: "Bash",
+        tool_input: { command: "cat src/huge.js" },
+        tool_response: { stdout: huge450Lines, stderr: "", interrupted: false, isImage: false },
+      }),
+      encoding: "utf8",
+      env,
+    });
+    assert.equal(rRerun.status, 0);
+    assert.equal(rRerun.stdout.trim(), "", "rerun escape hatch must return full output untouched");
   });
 
   test("13. savePrivateCommandLog redacts secrets/env credentials and PostToolUse only saves logs when actually truncated", () => {
@@ -2630,5 +2686,1556 @@ describe("v1.9.0 security, accuracy, concurrency & installer regression suite", 
     assert.match(red, /KeyError: 'name'/);
     assert.match(red, /SyntaxError: Unexpected token: \}/);
     assert.match(red, /^Unexpected token: \}$/m);
+  });
+});
+
+describe("v1.10.0 context reduction: alwaysLoad, shell-read, subagent isolation, tail usage, image guard, noise cut & context-report", () => {
+  test("1. code-lens sets anthropic/alwaysLoad ONLY on find_and_read & read_batch and returns concise initialize instructions (<600 chars)", () => {
+    const requests = [
+      { jsonrpc: "2.0", id: 1, method: "initialize", params: { protocolVersion: "2025-03-26", capabilities: {} } },
+      { jsonrpc: "2.0", id: 2, method: "tools/list" },
+    ]
+      .map((r) => JSON.stringify(r))
+      .join("\n") + "\n";
+
+    const res = spawnSync(process.execPath, [path.join(PLUGIN_ROOT, "mcp", "code-lens.mjs")], {
+      input: requests,
+      encoding: "utf8",
+      env: { ...process.env, CLAUDE_TURBO_STATE_DIR: path.join(tmpRoot, "v110-mcp-state"), CLAUDE_TURBO_NO_AUTOSTART: "1" },
+    });
+    assert.equal(res.status, 0, res.stderr);
+    const [initResp, listResp] = res.stdout.trim().split(/\r?\n/).map((l) => JSON.parse(l));
+
+    const instr = initResp.result.instructions;
+    assert.equal(typeof instr, "string");
+    assert.ok(instr.length > 50 && instr.length < 600, `instructions length ${instr.length} must be under 600 chars`);
+    assert.match(instr, /find_and_read/);
+    assert.match(instr, /read_batch/);
+    assert.match(instr, /sed|cat|grep/i);
+
+    const tools = listResp.result.tools;
+    const alwaysLoaded = tools.filter((t) => t._meta?.["anthropic/alwaysLoad"] === true).map((t) => t.name).sort();
+    assert.deepEqual(alwaysLoaded, ["find_and_read", "read_batch"], "ONLY find_and_read and read_batch may set anthropic/alwaysLoad");
+
+    // Existing _meta on show_dashboard and app-only tools must stay intact without alwaysLoad
+    const showDash = tools.find((t) => t.name === "show_dashboard");
+    assert.equal(showDash._meta?.ui?.resourceUri, "ui://claude-turbo/dashboard");
+    assert.equal(showDash._meta?.["anthropic/alwaysLoad"], undefined);
+  });
+
+  test("2. shell-read handles chained/piped reads, file-grouped search, exact repeats, escape-hatch refund, PowerShell, Unicode, CRLF, failures & malformed stdin", () => {
+    // 2a. Classifier acceptance & strict write/unknown rejection
+    const mustAccept = [
+      ["cd src && sed -n '1,80p' a.js | cut -c1-200", "read"],
+      ["SP=src; echo '=== A'; cat $SP/a.js; sed -n 10,40p $SP/b.js", "read"],
+      ["cd src; cut -c1-520 Quests.luau", "read"],
+      ["grep -rn 'export function' src/ | head -n 40", "search"],
+      ["grep -rn 'foo' src/ || true", "search"],
+      ["rg -n 'TODO' src/ | cut -c1-160", "search"],
+      ["Get-Content src/app.js", "read"],
+      ["Select-String -Pattern 'export' src/*.js", "search"],
+      ["git show HEAD:src/app.js | head -n 50", "read"],
+    ];
+    for (const [cmd, expectedMode] of mustAccept) {
+      const c = classifyReadOnlyShellCommand(cmd);
+      assert.equal(c.readOnly, true, `must classify as read-only: ${cmd}`);
+      assert.equal(c.mode, expectedMode, `mode mismatch for: ${cmd}`);
+    }
+
+    const mustReject = [
+      "sed -i 's/a/b/g' src/a.js",
+      "sed -ni 's/a/b/p' src/a.js",
+      "cat src/a.js > out.txt",
+      "cat src/a.js | tee out.txt",
+      "cat $(echo src/a.js)",
+      "node script.js",
+      "python analyze.py",
+      "grep foo a.js || rm -rf tmp",
+      "awk '{print > \"out.txt\"}' a.js",
+      "git show --output=dump.txt HEAD:a.js",
+    ];
+    for (const cmd of mustReject) {
+      assert.equal(classifyReadOnlyShellCommand(cmd).readOnly, false, `must REJECT unsafe/non-read cmd: ${cmd}`);
+    }
+
+    // 2b. End-to-end PostToolUse: exact repeats, file-grouped search, CRLF + Unicode preservation, escape-hatch refund, failure/image immunity, malformed input
+    const stateDir = path.join(tmpRoot, "v110-shell-e2e");
+    const env = { ...process.env, CLAUDE_TURBO_STATE_DIR: stateDir };
+    const postScript = path.join(PLUGIN_ROOT, "hooks", "post-tool-monitor.mjs");
+
+    // Chained read with Unicode + CRLF: first moderate run passes, exact repeat via different command deduplicates!
+    const crlfUnicode = Array.from(
+      { length: 40 },
+      (_, i) => `L${i + 1}: const label_${i + 1} = "🚀 日本語テスト — café #${i + 1}";`
+    ).join("\r\n");
+
+    const r1 = spawnSync(process.execPath, [postScript], {
+      input: JSON.stringify({
+        hook_event_name: "PostToolUse",
+        session_id: "s-sh2",
+        tool_name: "Bash",
+        tool_input: { command: "cd src && cat labels.ts" },
+        tool_response: { stdout: crlfUnicode, stderr: "", interrupted: false, isImage: false },
+      }),
+      encoding: "utf8",
+      env,
+    });
+    assert.equal(r1.status, 0);
+    assert.equal(r1.stdout.trim(), "", "first moderate read passes untouched");
+
+    const r2 = spawnSync(process.execPath, [postScript], {
+      input: JSON.stringify({
+        hook_event_name: "PostToolUse",
+        session_id: "s-sh2",
+        tool_name: "Bash",
+        tool_input: { command: "sed -n '1,40p' src/labels.ts" },
+        tool_response: { stdout: crlfUnicode, stderr: "", interrupted: false, isImage: false },
+      }),
+      encoding: "utf8",
+      env,
+    });
+    const out2 = JSON.parse(r2.stdout);
+    assert.match(out2.hookSpecificOutput.updatedToolOutput.stdout, /exact repeat/);
+    assert.match(out2.hookSpecificOutput.updatedToolOutput.stdout, /cd src && cat labels\.ts/);
+    assert.equal(out2.hookSpecificOutput.updatedToolOutput.interrupted, false);
+    assert.equal(out2.hookSpecificOutput.updatedToolOutput.isImage, false);
+
+    // Oversized multi-file search -> grouped by file with omitted counts
+    const searchLines = [];
+    for (let f = 1; f <= 12; f++) {
+      for (let m = 1; m <= 18; m++) {
+        searchLines.push(`src/module_${f}.ts:${m * 5}:  export const symbol_${f}_${m} = computeLongPayloadValue(${f}, ${m});`);
+      }
+    }
+    const hugeSearch = searchLines.join("\n");
+    const rSearch = spawnSync(process.execPath, [postScript], {
+      input: JSON.stringify({
+        hook_event_name: "PostToolUse",
+        session_id: "s-sh2",
+        tool_name: "Bash",
+        tool_input: { command: "grep -rn 'export const symbol_' src/ || true" },
+        tool_response: { stdout: hugeSearch, stderr: "", interrupted: false, isImage: false },
+      }),
+      encoding: "utf8",
+      env,
+    });
+    const outSearch = JSON.parse(rSearch.stdout);
+    const groupedTxt = outSearch.hookSpecificOutput.updatedToolOutput.stdout;
+    assert.match(groupedTxt, /src\/module_1\.ts \(18 matches\):/);
+    assert.match(groupedTxt, /\+10 more matches omitted in src\/module_1\.ts/);
+    assert.match(groupedTxt, /INCOMPLETE search output/);
+
+    // Oversized PowerShell CRLF + Unicode read (~25k chars, below Claude Code's 30k persisted-output cap)
+    // -> keeps whole lines with CRLF + INCOMPLETE notice, then escape hatch refunds totals.json!
+    const hugePsCrlf = Array.from(
+      { length: 290 },
+      (_, i) => `L${i + 1}: Write-Output "⚡ PowerShell 日本語 payload line number ${i + 1} with extra content padding"`
+    ).join("\r\n");
+
+    const prevEnv = process.env.CLAUDE_TURBO_STATE_DIR;
+    process.env.CLAUDE_TURBO_STATE_DIR = stateDir;
+    const savedBeforePs = readTotals().totalSavedTokens;
+
+    const rPsCap = spawnSync(process.execPath, [postScript], {
+      input: JSON.stringify({
+        hook_event_name: "PostToolUse",
+        session_id: "s-sh2",
+        tool_name: "PowerShell",
+        tool_input: { command: "Get-Content scripts/big.ps1" },
+        tool_response: { stdout: hugePsCrlf, stderr: "", interrupted: false, isImage: false },
+      }),
+      encoding: "utf8",
+      env,
+    });
+    const outPsCap = JSON.parse(rPsCap.stdout);
+    const psCappedTxt = outPsCap.hookSpecificOutput.updatedToolOutput.stdout;
+    assert.match(psCappedTxt, /\r\n/, "must preserve CRLF line endings");
+    assert.match(psCappedTxt, /⚡ PowerShell 日本語/, "must preserve Unicode intact");
+    assert.match(psCappedTxt, /INCOMPLETE read output/);
+    const savedAfterCap = readTotals().totalSavedTokens;
+    assert.ok(savedAfterCap > savedBeforePs, "capping oversized read must record saved tokens");
+
+    // Rerun exact PowerShell command -> escape hatch returns full output untouched AND refunds savedTokens!
+    const rPsEsc = spawnSync(process.execPath, [postScript], {
+      input: JSON.stringify({
+        hook_event_name: "PostToolUse",
+        session_id: "s-sh2",
+        tool_name: "PowerShell",
+        tool_input: { command: "Get-Content scripts/big.ps1" },
+        tool_response: { stdout: hugePsCrlf, stderr: "", interrupted: false, isImage: false },
+      }),
+      encoding: "utf8",
+      env,
+    });
+    assert.equal(rPsEsc.stdout.trim(), "", "escape hatch rerun must return full output untouched");
+    const savedAfterRefund = readTotals().totalSavedTokens;
+    assert.equal(savedAfterRefund, savedBeforePs, "escape hatch rerun must subtract previously credited savedTokens");
+    if (prevEnv === undefined) delete process.env.CLAUDE_TURBO_STATE_DIR;
+    else process.env.CLAUDE_TURBO_STATE_DIR = prevEnv;
+
+    // Never alter failed commands, image outputs, write commands, or crash on malformed stdin
+    const rFailed = spawnSync(process.execPath, [postScript], {
+      input: JSON.stringify({
+        hook_event_name: "PostToolUse",
+        session_id: "s-sh2",
+        tool_name: "Bash",
+        exit_code: 1,
+        tool_input: { command: "cat missing.txt" },
+        tool_response: { stdout: hugePsCrlf, stderr: "", interrupted: false, isImage: false },
+      }),
+      encoding: "utf8",
+      env,
+    });
+    if (rFailed.stdout.trim()) {
+      assert.equal(JSON.parse(rFailed.stdout).hookSpecificOutput?.updatedToolOutput, undefined, "failed command must never be altered");
+    }
+
+    const rImgShell = spawnSync(process.execPath, [postScript], {
+      input: JSON.stringify({
+        hook_event_name: "PostToolUse",
+        session_id: "s-sh2",
+        tool_name: "Bash",
+        tool_input: { command: "cat preview.png" },
+        tool_response: { stdout: hugePsCrlf, stderr: "", interrupted: false, isImage: true },
+      }),
+      encoding: "utf8",
+      env,
+    });
+    if (rImgShell.stdout.trim()) {
+      assert.equal(JSON.parse(rImgShell.stdout).hookSpecificOutput?.updatedToolOutput, undefined, "isImage output must never be altered");
+    }
+
+    const rMalformed = spawnSync(process.execPath, [postScript], {
+      input: "{not valid json at all!!!",
+      encoding: "utf8",
+      env,
+    });
+    assert.equal(rMalformed.status, 0, "malformed stdin must fail open with exit 0");
+    assert.equal(rMalformed.stdout.trim(), "");
+  });
+
+  test("3. Context store isolates main chat from subagents, clears ONLY compacted context on PreCompact, and stores hashes (never raw output/secrets)", () => {
+    const stateDir = path.join(tmpRoot, "v110-isolation-state");
+    const env = { ...process.env, CLAUDE_TURBO_STATE_DIR: stateDir };
+    const preScript = path.join(PLUGIN_ROOT, "hooks", "pre-tool-guard.mjs");
+    const postScript = path.join(PLUGIN_ROOT, "hooks", "post-tool-monitor.mjs");
+    const compactScript = path.join(PLUGIN_ROOT, "hooks", "pre-compact.mjs");
+
+    const sharedFile = path.join(tmpRoot, "shared-iso.js");
+    fs.writeFileSync(sharedFile, Array.from({ length: 120 }, (_, i) => `export const row_${i} = ${i};`).join("\n"));
+
+    // 3a. Main chat reads sharedFile -> second read in main chat is deduplicated
+    assert.equal(
+      spawnSync(process.execPath, [preScript], {
+        input: JSON.stringify({ session_id: "s-iso", tool_name: "Read", tool_input: { file_path: sharedFile }, cwd: tmpRoot }),
+        encoding: "utf8",
+        env,
+      }).stdout.trim(),
+      ""
+    );
+    const rMain2 = JSON.parse(
+      spawnSync(process.execPath, [preScript], {
+        input: JSON.stringify({ session_id: "s-iso", tool_name: "Read", tool_input: { file_path: sharedFile }, cwd: tmpRoot }),
+        encoding: "utf8",
+        env,
+      }).stdout
+    );
+    assert.equal(rMain2.hookSpecificOutput.updatedInput.limit, 40);
+
+    // 3b. Subagent reading the EXACT SAME file in the same session_id is NOT told "already read"!
+    const rSub1 = spawnSync(process.execPath, [preScript], {
+      input: JSON.stringify({ session_id: "s-iso", agent_id: "sub-alpha", tool_name: "Read", tool_input: { file_path: sharedFile }, cwd: tmpRoot }),
+      encoding: "utf8",
+      env,
+    });
+    assert.equal(rSub1.stdout.trim(), "", "subagent must NOT inherit main chat read history");
+
+    // Second read by same subagent IS deduplicated in its own context
+    const rSub2 = JSON.parse(
+      spawnSync(process.execPath, [preScript], {
+        input: JSON.stringify({ session_id: "s-iso", agent_id: "sub-alpha", tool_name: "Read", tool_input: { file_path: sharedFile }, cwd: tmpRoot }),
+        encoding: "utf8",
+        env,
+      }).stdout
+    );
+    assert.equal(rSub2.hookSpecificOutput.updatedInput.limit, 40);
+
+    // 3c. Same isolation for shell-read exact repeats (including secret sentinel check!)
+    const secretSentinel = "SUPER_SECRET_SENTINEL_XYZ987_NEVER_WRITE_TO_DISK";
+    const shellBody = `TOKEN=${secretSentinel}\n` + Array.from({ length: 30 }, (_, i) => `line ${i}: normal text content`).join("\n");
+    assert.equal(
+      spawnSync(process.execPath, [postScript], {
+        input: JSON.stringify({
+          hook_event_name: "PostToolUse",
+          session_id: "s-iso",
+          tool_name: "Bash",
+          tool_input: { command: "cat config.sample.txt" },
+          tool_response: { stdout: shellBody, stderr: "", interrupted: false, isImage: false },
+        }),
+        encoding: "utf8",
+        env,
+      }).stdout.trim(),
+      ""
+    );
+    // Subagent running the same shell output must NOT be told it's an exact repeat
+    const rSubShell = spawnSync(process.execPath, [postScript], {
+      input: JSON.stringify({
+        hook_event_name: "PostToolUse",
+        session_id: "s-iso",
+        agent_id: "sub-alpha",
+        tool_name: "Bash",
+        tool_input: { command: "cat config.sample.txt" },
+        tool_response: { stdout: shellBody, stderr: "", interrupted: false, isImage: false },
+      }),
+      encoding: "utf8",
+      env,
+    });
+    assert.equal(rSubShell.stdout.trim(), "", "subagent must NOT inherit main chat shell output hashes");
+
+    // 3d. PreCompact on main chat clears ONLY main chat — sub-alpha stays intact!
+    spawnSync(process.execPath, [compactScript], {
+      input: JSON.stringify({ session_id: "s-iso", cwd: tmpRoot, trigger: "auto" }),
+      encoding: "utf8",
+      env,
+    });
+    assert.equal(
+      spawnSync(process.execPath, [preScript], {
+        input: JSON.stringify({ session_id: "s-iso", tool_name: "Read", tool_input: { file_path: sharedFile }, cwd: tmpRoot }),
+        encoding: "utf8",
+        env,
+      }).stdout.trim(),
+      "",
+      "main chat read history must be cleared after main PreCompact"
+    );
+    const rSubStill = JSON.parse(
+      spawnSync(process.execPath, [preScript], {
+        input: JSON.stringify({ session_id: "s-iso", agent_id: "sub-alpha", tool_name: "Read", tool_input: { file_path: sharedFile }, cwd: tmpRoot }),
+        encoding: "utf8",
+        env,
+      }).stdout
+    );
+    assert.equal(rSubStill.hookSpecificOutput.updatedInput.limit, 40, "main PreCompact must NOT wipe subagent history");
+
+    // 3e. Verify state files on disk store ONLY hashes — zero raw output text or secrets!
+    const sessDir = path.join(stateDir, "sessions");
+    const files = fs.readdirSync(sessDir);
+    assert.ok(files.some((f) => f.includes("__main.ctx.json")));
+    assert.ok(files.some((f) => f.includes("__agent_sub-alpha.ctx.json")));
+    for (const f of files) {
+      const body = fs.readFileSync(path.join(sessDir, f), "utf8");
+      assert.doesNotMatch(body, new RegExp(secretSentinel), "context state file must NEVER store raw output or secrets");
+      assert.doesNotMatch(body, /normal text content/, "context state file must NEVER store raw command output text");
+    }
+  });
+
+  test("4. Real context size from tail of >5 MB transcript fires handoff, re-arms after compaction, and never applies main size to subagents", () => {
+    const stateDir = path.join(tmpRoot, "v110-tail-state");
+    const env = { ...process.env, CLAUDE_TURBO_STATE_DIR: stateDir };
+    const postScript = path.join(PLUGIN_ROOT, "hooks", "post-tool-monitor.mjs");
+
+    // Build a >5.5 MB synthetic transcript so we verify O(1) tail-read speed and accuracy
+    const bigTranscript = path.join(tmpRoot, "huge-session.jsonl");
+    const padLine = JSON.stringify({ type: "user", message: { role: "user", content: "x".repeat(4000) } }) + "\n";
+    const fd = fs.openSync(bigTranscript, "w");
+    for (let i = 0; i < 1400; i++) fs.writeSync(fd, padLine); // ~5.7 MB
+    const usage68 = JSON.stringify({
+      type: "assistant",
+      timestamp: "2026-12-30T10:00:00.000Z",
+      message: {
+        model: "claude-sonnet-4-6",
+        usage: { input_tokens: 1000, cache_creation_input_tokens: 5000, cache_read_input_tokens: 130_000 }, // 136k / 200k = 68%
+      },
+    }) + "\n";
+    fs.writeSync(fd, usage68);
+    fs.closeSync(fd);
+    assert.ok(fs.statSync(bigTranscript).size > 5_000_000, "fixture should exceed 5 MB");
+
+    const t0 = performance.now();
+    const tail = readLastContextUsageFromTail(bigTranscript);
+    const elapsedMs = performance.now() - t0;
+    assert.equal(tail.contextTokens, 136_000);
+    assert.ok(elapsedMs < 80, `tail read on >5 MB transcript took ${elapsedMs.toFixed(1)}ms (expected <80ms)`);
+
+    // 4a. Subagent given main transcript_path must NEVER receive main-session handoff advice
+    const rSub = spawnSync(process.execPath, [postScript], {
+      input: JSON.stringify({
+        hook_event_name: "PostToolUse",
+        session_id: "s-tail",
+        agent_id: "sub-worker-1",
+        transcript_path: bigTranscript,
+        tool_name: "Bash",
+        tool_input: { command: "echo ok" },
+        tool_response: { stdout: "ok", stderr: "", interrupted: false, isImage: false },
+      }),
+      encoding: "utf8",
+      env,
+    });
+    assert.equal(rSub.stdout.trim(), "", "subagent must NEVER use main transcript context size");
+
+    // 4b. Main session gets 60% handoff advice once (with ask-before-/clear), not duplicated on next turn
+    const rMain68 = JSON.parse(
+      spawnSync(process.execPath, [postScript], {
+        input: JSON.stringify({
+          hook_event_name: "PostToolUse",
+          session_id: "s-tail",
+          transcript_path: bigTranscript,
+          tool_name: "Bash",
+          tool_input: { command: "echo ok" },
+          tool_response: { stdout: "ok", stderr: "", interrupted: false, isImage: false },
+        }),
+        encoding: "utf8",
+        env,
+      }).stdout
+    );
+    assert.match(rMain68.hookSpecificOutput.additionalContext, /Auto \/handoff: Real context is ~68%/);
+    assert.match(rMain68.hookSpecificOutput.additionalContext, /task boundary/i);
+    assert.match(rMain68.hookSpecificOutput.additionalContext, /ASK THE USER FIRST before suggesting or running \/clear/i);
+
+    const rMain68Again = spawnSync(process.execPath, [postScript], {
+      input: JSON.stringify({
+        hook_event_name: "PostToolUse",
+        session_id: "s-tail",
+        transcript_path: bigTranscript,
+        tool_name: "Bash",
+        tool_input: { command: "echo ok2" },
+        tool_response: { stdout: "ok2", stderr: "", interrupted: false, isImage: false },
+      }),
+      encoding: "utf8",
+      env,
+    });
+    assert.equal(rMain68Again.stdout.trim(), "", "60% milestone must not repeat before compaction");
+
+    // 4c. Append compact_boundary + fresh post-compact low turn, then climb back to 65% -> MUST re-arm and fire again!
+    fs.appendFileSync(
+      bigTranscript,
+      JSON.stringify({ type: "system", subtype: "compact_boundary", timestamp: "2026-12-30T10:05:00.000Z" }) + "\n" +
+      JSON.stringify({
+        type: "assistant",
+        timestamp: "2026-12-30T10:05:05.000Z",
+        message: { model: "claude-sonnet-4-6", usage: { input_tokens: 1000, cache_creation_input_tokens: 2000, cache_read_input_tokens: 20_000 } },
+      }) + "\n"
+    );
+    assert.equal(
+      spawnSync(process.execPath, [postScript], {
+        input: JSON.stringify({
+          hook_event_name: "PostToolUse",
+          session_id: "s-tail",
+          transcript_path: bigTranscript,
+          tool_name: "Bash",
+          tool_input: { command: "echo after-compact" },
+          tool_response: { stdout: "after-compact", stderr: "", interrupted: false, isImage: false },
+        }),
+        encoding: "utf8",
+        env,
+      }).stdout.trim(),
+      ""
+    );
+
+    fs.appendFileSync(
+      bigTranscript,
+      JSON.stringify({
+        type: "assistant",
+        timestamp: "2026-12-30T10:15:00.000Z",
+        message: { model: "claude-sonnet-4-6", usage: { input_tokens: 1000, cache_creation_input_tokens: 4000, cache_read_input_tokens: 125_000 } }, // 130k = 65%
+      }) + "\n"
+    );
+    const rRearmed = JSON.parse(
+      spawnSync(process.execPath, [postScript], {
+        input: JSON.stringify({
+          hook_event_name: "PostToolUse",
+          session_id: "s-tail",
+          transcript_path: bigTranscript,
+          tool_name: "Bash",
+          tool_input: { command: "echo high-again" },
+          tool_response: { stdout: "high-again", stderr: "", interrupted: false, isImage: false },
+        }),
+        encoding: "utf8",
+        env,
+      }).stdout
+    );
+    assert.match(rRearmed.hookSpecificOutput.additionalContext, /Auto \/handoff: Real context is ~65%/, "handoff advisor must re-arm after compaction");
+  });
+
+  test("5. Image build-up guard counts Read, browser & computer-use images, nudges at 10 then every 15, resets on PreCompact, and never alters images", () => {
+    const hooksJson = JSON.parse(fs.readFileSync(path.join(PLUGIN_ROOT, "hooks", "hooks.json"), "utf8"));
+    const postMatcher = hooksJson.hooks.PostToolUse[0].matcher;
+    assert.match(postMatcher, /mcp__claude-in-chrome__\.\*/);
+    assert.match(postMatcher, /mcp__computer-use__\.\*/);
+
+    const stateDir = path.join(tmpRoot, "v110-img-state");
+    const env = { ...process.env, CLAUDE_TURBO_STATE_DIR: stateDir };
+    const postScript = path.join(PLUGIN_ROOT, "hooks", "post-tool-monitor.mjs");
+    const compactScript = path.join(PLUGIN_ROOT, "hooks", "pre-compact.mjs");
+
+    const imgCalls = [
+      { tool_name: "Read", tool_input: { file_path: "shot.png" }, tool_response: { type: "image", file: { type: "image" } } },
+      { tool_name: "mcp__claude-in-chrome__browser_batch", tool_input: {}, tool_response: [{ type: "image", source: { type: "base64", media_type: "image/png", data: "AAAA" } }] },
+      { tool_name: "mcp__computer-use__app_screenshot", tool_input: {}, tool_response: { content: [{ type: "image", source: { type: "base64", media_type: "image/png", data: "BBBB" } }] } },
+    ];
+
+    const nudgesAt = [];
+    for (let i = 1; i <= 26; i++) {
+      const sample = imgCalls[(i - 1) % imgCalls.length];
+      const r = spawnSync(process.execPath, [postScript], {
+        input: JSON.stringify({ hook_event_name: "PostToolUse", session_id: "s-img", ...sample }),
+        encoding: "utf8",
+        env,
+      });
+      assert.equal(r.status, 0);
+      if (r.stdout.trim()) {
+        const parsed = JSON.parse(r.stdout);
+        assert.equal(parsed.hookSpecificOutput.updatedToolOutput, undefined, "image guard must NEVER alter or block image responses");
+        if (/Image context notice/.test(parsed.hookSpecificOutput.additionalContext || "")) {
+          nudgesAt.push(i);
+          assert.match(parsed.hookSpecificOutput.additionalContext, /subagent/i);
+        }
+      }
+    }
+    assert.deepEqual(nudgesAt, [10, 25], "image notice must fire strictly at 10 and then +15 (25)");
+
+    // PreCompact resets image count -> next 9 images stay silent, 10th fires again
+    spawnSync(process.execPath, [compactScript], {
+      input: JSON.stringify({ session_id: "s-img", cwd: tmpRoot, trigger: "auto" }),
+      encoding: "utf8",
+      env,
+    });
+    for (let i = 1; i <= 9; i++) {
+      const r = spawnSync(process.execPath, [postScript], {
+        input: JSON.stringify({ hook_event_name: "PostToolUse", session_id: "s-img", ...imgCalls[0] }),
+        encoding: "utf8",
+        env,
+      });
+      assert.equal(r.stdout.trim(), "", `post-compact image #${i} must be silent`);
+    }
+    const r10 = JSON.parse(
+      spawnSync(process.execPath, [postScript], {
+        input: JSON.stringify({ hook_event_name: "PostToolUse", session_id: "s-img", ...imgCalls[1] }),
+        encoding: "utf8",
+        env,
+      }).stdout
+    );
+    assert.match(r10.hookSpecificOutput.additionalContext, /Image context notice \(10 images/);
+  });
+
+  test("6. Plugin noise reduction: once-per-context Large output (skipped when handled), silent auto-router on subagent/system messages, compact SessionStart", () => {
+    const stateDir = path.join(tmpRoot, "v110-noise-state");
+    const env = { ...process.env, CLAUDE_TURBO_STATE_DIR: stateDir };
+    const postScript = path.join(PLUGIN_ROOT, "hooks", "post-tool-monitor.mjs");
+    const routerScript = path.join(PLUGIN_ROOT, "hooks", "auto-router.mjs");
+    const orientScript = path.join(PLUGIN_ROOT, "hooks", "session-orient.mjs");
+
+    // 6a. Oversized read (~26k, below 30k persisted cap) handled by task 2 must NOT also emit a redundant "Large Bash output" warning
+    const bigRead = Array.from({ length: 370 }, (_, i) => `L${i + 1}: export const payload_item_${i + 1} = "abcdefghijklmnopqrstuvwxyz";`).join("\n");
+    const rHandled = JSON.parse(
+      spawnSync(process.execPath, [postScript], {
+        input: JSON.stringify({
+          hook_event_name: "PostToolUse",
+          session_id: "s-noise",
+          tool_name: "Bash",
+          tool_input: { command: "cat src/huge.js" },
+          tool_response: { stdout: bigRead, stderr: "", interrupted: false, isImage: false },
+        }),
+        encoding: "utf8",
+        env,
+      }).stdout
+    );
+    assert.ok(rHandled.hookSpecificOutput.updatedToolOutput, "task 2 handled the read");
+    assert.doesNotMatch(rHandled.hookSpecificOutput.additionalContext || "", /Large Bash output/, "must NOT emit Large output warning when task 2 handled it");
+
+    // 6b. Unhandled huge output fires "Large output" AT MOST ONCE per context
+    const rLarge1 = JSON.parse(
+      spawnSync(process.execPath, [postScript], {
+        input: JSON.stringify({
+          hook_event_name: "PostToolUse",
+          session_id: "s-noise",
+          tool_name: "Bash",
+          tool_input: { command: "node dump.js" },
+          tool_response: { stdout: bigRead, stderr: "", interrupted: false, isImage: false },
+        }),
+        encoding: "utf8",
+        env,
+      }).stdout
+    );
+    assert.match(rLarge1.hookSpecificOutput.additionalContext, /Large Bash output/);
+
+    const rLarge2 = spawnSync(process.execPath, [postScript], {
+      input: JSON.stringify({
+        hook_event_name: "PostToolUse",
+        session_id: "s-noise",
+        tool_name: "Bash",
+        tool_input: { command: "node dump2.js" },
+        tool_response: { stdout: bigRead, stderr: "", interrupted: false, isImage: false },
+      }),
+      encoding: "utf8",
+      env,
+    });
+    assert.equal(rLarge2.stdout.trim(), "", "second Large output in same context must stay silent");
+
+    // 6c. auto-router skips subagent & system/task-notification prompts even with debug/refactor keywords
+    assert.equal(isSystemOrSubagentMessage("<task-notification>Error crash refactor across multiple files</task-notification>"), true);
+    const silentPayloads = [
+      { agent_id: "sub-1", prompt: "Fix this TypeError crash and refactor across multiple files" },
+      { is_subagent: true, prompt: "Fix this TypeError crash when running tests" },
+      { prompt: "<task-notification><status>completed</status>Background task failed with error crash</task-notification>" },
+      { prompt: "<system-reminder>Debug this error across multiple files</system-reminder>" },
+      { prompt: "<teammate-message from=\"scout\">Found bug and crash in auth.js</teammate-message>" },
+    ];
+    for (const p of silentPayloads) {
+      const r = spawnSync(process.execPath, [routerScript], { input: JSON.stringify(p), encoding: "utf8", env });
+      assert.equal(r.stdout.trim(), "", `auto-router must stay silent on subagent/system payload: ${JSON.stringify(p).slice(0, 80)}`);
+    }
+
+    // 6d. SessionStart is short while preserving handoff, local LLM & cockpit lines
+    const orientRepo = path.join(tmpRoot, "v110-orient-repo");
+    fs.mkdirSync(orientRepo, { recursive: true });
+    fs.writeFileSync(path.join(orientRepo, ".claude-turbo-handoff.md"), "# Handoff\nDone.");
+    fs.mkdirSync(stateDir, { recursive: true });
+    fs.writeFileSync(
+      path.join(stateDir, "config.json"),
+      JSON.stringify({ localLlm: { enabled: true, model: "qwen2.5-coder:3b", endpoint: "http://127.0.0.1:11434" } })
+    );
+    const rOrient = spawnSync(process.execPath, [orientScript], {
+      input: JSON.stringify({ cwd: orientRepo }),
+      encoding: "utf8",
+      env: { ...env, CLAUDE_TURBO_NO_AUTOSTART: "1" },
+    });
+    assert.equal(rOrient.status, 0);
+    assert.ok(rOrient.stdout.length < 650, `SessionStart text (${rOrient.stdout.length} chars) should stay compact`);
+    assert.match(rOrient.stdout, /Handoff: \.claude-turbo-handoff\.md/);
+    assert.match(rOrient.stdout, /Local LLM ON/);
+    assert.match(rOrient.stdout, /Cockpit live: http:\/\/127\.0\.0\.1:4319/);
+  });
+
+  test("7. claude-turbo context-report streams transcripts accurately and labels estimates honestly", async () => {
+    const fakeClaude = path.join(tmpRoot, "v110-report-claude");
+    const projDir = path.join(fakeClaude, "projects", "demo-proj");
+    fs.mkdirSync(projDir, { recursive: true });
+
+    const repPayload = "line ".repeat(200); // 1000 chars (>= 400 repeat threshold)
+    const lines = [
+      // Request 1 (streaming duplicate -> must deduplicate!) + tool_use Bash read + tool_use code-lens
+      JSON.stringify({
+        requestId: "req-a",
+        message: {
+          model: "claude-sonnet-4-6",
+          usage: { input_tokens: 1000, cache_creation_input_tokens: 2000, cache_read_input_tokens: 37_000 }, // 40k
+          content: [
+            { type: "tool_use", id: "t1", name: "Bash", input: { command: "cat src/a.js" } },
+            { type: "tool_use", id: "t2", name: "mcp__code-lens__find_and_read", input: { query: "foo" } },
+          ],
+        },
+      }),
+      JSON.stringify({
+        requestId: "req-a",
+        message: {
+          model: "claude-sonnet-4-6",
+          usage: { input_tokens: 1000, cache_creation_input_tokens: 2000, cache_read_input_tokens: 37_000 },
+          content: [],
+        },
+      }),
+      JSON.stringify({
+        message: {
+          content: [
+            { type: "tool_result", tool_use_id: "t1", content: repPayload },
+            { type: "tool_result", tool_use_id: "t2", content: "found foo" },
+          ],
+        },
+      }),
+      // Request 2 (80k) -> exact repeat of Bash read + image Read
+      JSON.stringify({
+        requestId: "req-b",
+        message: {
+          model: "claude-sonnet-4-6",
+          usage: { input_tokens: 2000, cache_creation_input_tokens: 3000, cache_read_input_tokens: 75_000 }, // 80k
+          content: [
+            { type: "tool_use", id: "t3", name: "Bash", input: { command: "sed -n '1,20p' src/a.js" } },
+            { type: "tool_use", id: "t4", name: "Read", input: { file_path: "shot.png" } },
+          ],
+        },
+      }),
+      JSON.stringify({
+        message: {
+          content: [
+            { type: "tool_result", tool_use_id: "t3", content: repPayload },
+            { type: "tool_result", tool_use_id: "t4", content: [{ type: "image", source: { type: "base64", media_type: "image/png", data: "AA==" } }] },
+          ],
+        },
+      }),
+      // Request 3 (100k) -> carries t1/t2 (2 later reqs) and t3/t4 (1 later req)
+      JSON.stringify({
+        requestId: "req-c",
+        message: {
+          model: "claude-sonnet-4-6",
+          usage: { input_tokens: 1000, cache_creation_input_tokens: 4000, cache_read_input_tokens: 95_000 }, // 100k
+          content: [],
+        },
+      }),
+      // Compaction boundary
+      JSON.stringify({ type: "system", subtype: "compact_boundary", timestamp: "2026-12-30T11:00:00Z" }),
+      // Post-compact Request 4 (20k)
+      JSON.stringify({
+        requestId: "req-d",
+        message: {
+          model: "claude-sonnet-4-6",
+          usage: { input_tokens: 500, cache_creation_input_tokens: 1500, cache_read_input_tokens: 18_000 }, // 20k
+          content: [],
+        },
+      }),
+    ];
+    fs.writeFileSync(path.join(projDir, "sess.jsonl"), lines.join("\n") + "\n");
+
+    const rep = await generateContextReport({ claudeDir: fakeClaude });
+    assert.equal(rep.requests, 4);
+    assert.equal(rep.avgContextTokens, 60_000); // (40k + 80k + 100k + 20k) / 4
+    assert.equal(rep.peakContextTokens, 100_000);
+    assert.equal(rep.compactions, 1);
+    assert.equal(rep.codeLensCalls.find_and_read, 1);
+    assert.equal(rep.repeatedShellOutputs.count, 1);
+    assert.equal(rep.repeatedShellOutputs.chars, repPayload.length);
+    assert.equal(rep.imagesReturned, 1);
+    assert.match(rep.carriedCostNote, /Estimated/i);
+    assert.ok(rep.carriedByTool.some((b) => b.tool === "Bash/PS (read/search)" && b.carriedTokensEst > 0));
+    assert.ok(rep.carriedByTool.some((b) => b.tool === "Images (est.)" && b.carriedTokensEst === 1600));
+
+    // Verify CLI subcommand `context-report` (JSON & human text)
+    const cli = path.join(PLUGIN_ROOT, "cli", "turbo.mjs");
+    const rJson = spawnSync(process.execPath, [cli, "context-report", "--claude-dir", fakeClaude, "--json"], { encoding: "utf8" });
+    assert.equal(rJson.status, 0, rJson.stderr);
+    const parsed = JSON.parse(rJson.stdout);
+    assert.equal(parsed.peakContextTokens, 100_000);
+
+    const rText = spawnSync(process.execPath, [cli, "context-report", "--claude-dir", fakeClaude], { encoding: "utf8" });
+    assert.equal(rText.status, 0, rText.stderr);
+    assert.match(rText.stdout, /Context & Carried-Cost Report/);
+    assert.match(rText.stdout, /ESTIMATED Carried Cost/i);
+    assert.match(rText.stdout, /find_and_read: 1/);
+  });
+});
+
+describe("v1.10.1 bug fixes: token handoff thresholds, accurate INCOMPLETE line numbers, locked parallel context state & persisted-output guard", () => {
+  test("1. Handoff fires on whichever comes first (token threshold [250k, 320k] or %) for 1M & 200k models, re-arms after compaction, and auto-router matches", () => {
+    const stateDir = path.join(tmpRoot, "v1101-handoff-state");
+    const env = { ...process.env, CLAUDE_TURBO_STATE_DIR: stateDir };
+    const postScript = path.join(PLUGIN_ROOT, "hooks", "post-tool-monitor.mjs");
+    const routerScript = path.join(PLUGIN_ROOT, "hooks", "auto-router.mjs");
+
+    // 1a. 1M-window model (claude-opus-5-6): no notice at 240k, one at 250k, one at 320k, and again after compaction
+    const t1m = path.join(tmpRoot, "opus-1m.jsonl");
+    const writeUsage = (tokens, ts) => {
+      fs.appendFileSync(
+        t1m,
+        JSON.stringify({
+          type: "assistant",
+          timestamp: ts,
+          message: {
+            model: "claude-opus-5-6",
+            usage: { input_tokens: 1000, cache_creation_input_tokens: 4000, cache_read_input_tokens: tokens - 5000 },
+          },
+        }) + "\n"
+      );
+    };
+    const callPost = (cmd) =>
+      spawnSync(process.execPath, [postScript], {
+        input: JSON.stringify({
+          hook_event_name: "PostToolUse",
+          session_id: "s-1m-handoff",
+          transcript_path: t1m,
+          tool_name: "Bash",
+          tool_input: { command: cmd },
+          tool_response: { stdout: "ok", stderr: "", interrupted: false, isImage: false },
+        }),
+        encoding: "utf8",
+        env,
+      });
+
+    // 240k -> NO notice
+    writeUsage(240_000, "2026-12-31T10:00:00.000Z");
+    assert.equal(callPost("echo 240k").stdout.trim(), "", "must NOT fire handoff at 240k on 1M window");
+
+    // 250k -> ONE notice (level 0)
+    writeUsage(250_000, "2026-12-31T10:01:00.000Z");
+    const r250 = callPost("echo 250k");
+    assert.ok(r250.stdout.trim(), "must fire handoff at 250k on 1M window");
+    assert.match(JSON.parse(r250.stdout).hookSpecificOutput.additionalContext, /Auto \/handoff.*250k/);
+
+    // 270k -> silent (level 0 already fired, below 320k)
+    writeUsage(270_000, "2026-12-31T10:02:00.000Z");
+    assert.equal(callPost("echo 270k").stdout.trim(), "", "level 0 must not repeat at 270k");
+
+    // 320k -> ONE notice (level 1)
+    writeUsage(320_000, "2026-12-31T10:03:00.000Z");
+    const r320 = callPost("echo 320k");
+    assert.ok(r320.stdout.trim(), "must fire second handoff notice at 320k on 1M window");
+    assert.match(JSON.parse(r320.stdout).hookSpecificOutput.additionalContext, /Auto \/handoff.*320k/);
+
+    // 340k -> silent (both levels already fired)
+    writeUsage(340_000, "2026-12-31T10:04:00.000Z");
+    assert.equal(callPost("echo 340k").stdout.trim(), "", "level 1 must not repeat at 340k");
+
+    // Compact -> drop to 40k -> climb back to 255k -> MUST fire again!
+    fs.appendFileSync(t1m, JSON.stringify({ type: "system", subtype: "compact_boundary", timestamp: "2026-12-31T10:05:00.000Z" }) + "\n");
+    writeUsage(40_000, "2026-12-31T10:05:10.000Z");
+    assert.equal(callPost("echo post-compact").stdout.trim(), "");
+
+    writeUsage(255_000, "2026-12-31T10:10:00.000Z");
+    const rRearmed = callPost("echo 255k-after");
+    assert.ok(rRearmed.stdout.trim(), "must re-arm and fire again at 255k after compaction");
+    assert.match(JSON.parse(rRearmed.stdout).hookSpecificOutput.additionalContext, /Auto \/handoff.*255k/);
+
+    // 1b. auto-router on 1M window at 26% (260k >= 250k) MUST fire handoff, silent at 24% (240k)
+    fs.mkdirSync(stateDir, { recursive: true });
+    fs.writeFileSync(
+      path.join(stateDir, "live-state.json"),
+      JSON.stringify({ updatedAt: new Date().toISOString(), context_window: { used_percentage: 24, context_window_size: 1_000_000 } })
+    );
+    const rRouter240 = spawnSync(process.execPath, [routerScript], {
+      input: JSON.stringify({ prompt: "continue updating the settings" }),
+      encoding: "utf8",
+      env,
+    });
+    assert.equal(rRouter240.stdout.trim(), "", "auto-router must stay silent at 240k (24% of 1M)");
+
+    fs.writeFileSync(
+      path.join(stateDir, "live-state.json"),
+      JSON.stringify({ updatedAt: new Date().toISOString(), context_window: { used_percentage: 26, context_window_size: 1_000_000 } })
+    );
+    const rRouter260 = spawnSync(process.execPath, [routerScript], {
+      input: JSON.stringify({ prompt: "continue updating the settings" }),
+      encoding: "utf8",
+      env,
+    });
+    assert.ok(rRouter260.stdout.trim(), "auto-router must fire Auto /handoff at 260k (26% of 1M)");
+    assert.match(JSON.parse(rRouter260.stdout).hookSpecificOutput.additionalContext, /Auto \/handoff/);
+  });
+
+  test("2. INCOMPLETE footer reports exact file path & real file line for single-file cat/head/sed and 'output lines' (no start_line) for multi-file/multi-range/piped commands", () => {
+    // Craft 601 uniform lines (~48 chars each including \n) so 16,000-char cap (limit ~15,660) keeps ~326 lines!
+    // Exact check: 326 lines * 48 chars = 15,648 <= 15,660, line 327 would be 15,696 > 15,660!
+    const make601 = () =>
+      Array.from({ length: 601 }, (_, i) => `row_${String(i + 1).padStart(4, "0")}: ${"x".repeat(37)}`).join("\n");
+    const raw601 = make601();
+
+    // 2a. cat a.txt -> real path `a.txt` and real start_line = keptLines + 1
+    const rCat = processShellReadOutput({ command: "cat a.txt", rawText: raw601, contextState: {} });
+    assert.equal(rCat.action, "read_capped");
+    assert.match(rCat.text, /a\.txt L1-L326/);
+    assert.match(rCat.text, /read_batch \(path="a\.txt", start_line=327\)/);
+
+    // 2b. sed -n 500,1100p a.txt -> trimmed after 326 lines -> a.txt L500-L825, missing from line 826 (NOT 327!)
+    const rSed = processShellReadOutput({ command: "sed -n 500,1100p a.txt", rawText: raw601, contextState: {} });
+    assert.equal(rSed.action, "read_capped");
+    assert.match(rSed.text, /a\.txt L500-L825/);
+    assert.match(rSed.text, /L826-L1100/);
+    assert.match(rSed.text, /read_batch \(path="a\.txt", start_line=826\)/);
+    assert.doesNotMatch(rSed.text, /start_line=327/);
+
+    // 2c. cd sub/dir && sed -n 500,1100p a.txt -> combined path `sub/dir/a.txt`, start_line=826
+    const rCdSed = processShellReadOutput({ command: "cd sub/dir && sed -n 500,1100p a.txt", rawText: raw601, contextState: {} });
+    assert.equal(rCdSed.action, "read_capped");
+    assert.match(rCdSed.text, /sub\/dir\/a\.txt L500-L825/);
+    assert.match(rCdSed.text, /read_batch \(path="sub\/dir\/a\.txt", start_line=826\)/);
+
+    // 2d. Multi-file, multi-range, piped, grep|head -> MUST say "output lines", NO start_line, NO read_batch
+    const rawGrepSingleFile = Array.from({ length: 601 }, (_, i) => `${i + 1}: matched foo line ${"x".repeat(32)}`).join("\n");
+    const ambiguousCases = [
+      ["cat a.txt b.txt", raw601],
+      ["sed -n 1,300p a.txt; sed -n 500,800p a.txt", raw601],
+      ["sed -n -e 1,300p -e 500,800p a.txt", raw601],
+      ["sed -n 500,1100p a.txt | cut -c1-200", raw601],
+      ["grep -n foo a.txt | head -n 500", rawGrepSingleFile],
+    ];
+    for (const [cmd, text] of ambiguousCases) {
+      const r = processShellReadOutput({ command: cmd, rawText: text, contextState: {} });
+      assert.equal(r.action, "read_capped", `expected read_capped for: ${cmd}`);
+      assert.match(r.text, /output lines 1-\d+/i, `must say "output lines" for: ${cmd}`);
+      assert.doesNotMatch(r.text, /start_line=/, `must NOT suggest start_line for: ${cmd}`);
+      assert.doesNotMatch(r.text, /read_batch/, `must NOT suggest read_batch line offset for: ${cmd}`);
+      assert.match(r.text, /narrower command|rerun/i, `must advise narrower command or rerun for: ${cmd}`);
+    }
+  });
+
+  test("3. Atomic per-context lock prevents lost state across 8 parallel trims/reruns, 12 parallel images, and fails open untrimmed on lock timeout", async () => {
+    const { spawn } = await import("node:child_process");
+    const postScript = path.join(PLUGIN_ROOT, "hooks", "post-tool-monitor.mjs");
+    const stateDir = path.join(tmpRoot, "v1101-parallel-state");
+    const env = { ...process.env, CLAUDE_TURBO_STATE_DIR: stateDir };
+
+    const runPostAsync = (payloadObj, extraEnv = {}) =>
+      new Promise((resolve, reject) => {
+        const child = spawn(process.execPath, [postScript], {
+          env: { ...env, ...extraEnv },
+          stdio: ["pipe", "pipe", "pipe"],
+        });
+        let stdout = "";
+        let stderr = "";
+        child.stdout.on("data", (d) => (stdout += d));
+        child.stderr.on("data", (d) => (stderr += d));
+        child.on("error", reject);
+        child.on("exit", (code) => resolve({ code, stdout, stderr }));
+        child.stdin.end(JSON.stringify(payloadObj));
+      });
+
+    // 3a. 8 parallel oversized reads in same session -> all 8 trimmed; then 8 parallel reruns -> ALL 8 return full output untouched!
+    const items = Array.from({ length: 8 }, (_, idx) => ({
+      command: `cat src/parallel_file_${idx}.js`,
+      body: Array.from({ length: 360 }, (__, l) => `// file ${idx} line ${l + 1}: export const payload_${idx}_${l + 1} = "data_${idx}";`).join("\n"),
+    }));
+
+    const firstWave = await Promise.all(
+      items.map((it) =>
+        runPostAsync({
+          hook_event_name: "PostToolUse",
+          session_id: "s-par-trim",
+          tool_name: "Bash",
+          tool_input: { command: it.command },
+          tool_response: { stdout: it.body, stderr: "", interrupted: false, isImage: false },
+        })
+      )
+    );
+    for (let i = 0; i < 8; i++) {
+      assert.equal(firstWave[i].code, 0);
+      const parsed = JSON.parse(firstWave[i].stdout);
+      assert.match(parsed.hookSpecificOutput.updatedToolOutput.stdout, /INCOMPLETE read output/, `first run #${i} must be trimmed`);
+    }
+
+    const rerunWave = await Promise.all(
+      items.map((it) =>
+        runPostAsync({
+          hook_event_name: "PostToolUse",
+          session_id: "s-par-trim",
+          tool_name: "Bash",
+          tool_input: { command: it.command },
+          tool_response: { stdout: it.body, stderr: "", interrupted: false, isImage: false },
+        })
+      )
+    );
+    const trimmedAgain = rerunWave.filter((r) => {
+      if (!r.stdout.trim()) return false;
+      const parsed = JSON.parse(r.stdout);
+      return parsed.hookSpecificOutput?.updatedToolOutput !== undefined;
+    }).length;
+    assert.equal(trimmedAgain, 0, `all 8 parallel reruns must return full output untouched (got ${trimmedAgain} trimmed again)`);
+
+    // 3b. 12 parallel images in same session -> exact imageCount === 12 and 1 nudge fired!
+    const imgWave = await Promise.all(
+      Array.from({ length: 12 }, (_, idx) =>
+        runPostAsync({
+          hook_event_name: "PostToolUse",
+          session_id: "s-par-img",
+          tool_name: "Read",
+          tool_input: { file_path: `shot_${idx}.png` },
+          tool_response: { type: "image", file: { type: "image" } },
+        })
+      )
+    );
+    const ctxFile = path.join(stateDir, "sessions", "s-par-img__main.ctx.json");
+    const savedState = JSON.parse(fs.readFileSync(ctxFile, "utf8"));
+    assert.equal(savedState.imageCount, 12, `12 parallel images must record exact imageCount=12 (got ${savedState.imageCount})`);
+    const nudges = imgWave.filter((r) => /Image context notice/.test(r.stdout)).length;
+    assert.equal(nudges, 1, `expected exactly 1 image nudge across 12 parallel images (got ${nudges})`);
+
+    // 3c. Lock contention fails open and returns output UNTRIMMED
+    const lockDir = path.join(stateDir, "sessions", "s-lock-busy__main.ctx.lock");
+    fs.mkdirSync(lockDir, { recursive: true });
+    try {
+      const rBusy = await runPostAsync(
+        {
+          hook_event_name: "PostToolUse",
+          session_id: "s-lock-busy",
+          tool_name: "Bash",
+          tool_input: { command: "cat src/busy.js" },
+          tool_response: { stdout: items[0].body, stderr: "", interrupted: false, isImage: false },
+        },
+        { CLAUDE_TURBO_CTX_LOCK_TIMEOUT_MS: "60" }
+      );
+      assert.equal(rBusy.code, 0);
+      assert.equal(rBusy.stdout.trim(), "", "lock timeout must fail open and return output UNTRIMMED");
+    } finally {
+      try { fs.rmdirSync(lockDir); } catch {}
+    }
+  });
+
+  test("4. Persisted tool outputs (>30k / persistedOutputPath / <persisted-output>) are NEVER trimmed, credited as savings, or stored for rerun (shell-read & cmd-compress)", () => {
+    const stateDir = path.join(tmpRoot, "v1101-persisted-state");
+    const env = { ...process.env, CLAUDE_TURBO_STATE_DIR: stateDir };
+    const postScript = path.join(PLUGIN_ROOT, "hooks", "post-tool-monitor.mjs");
+
+    // 4a. Real Claude Code persisted-output payload (like live `cat` of 47 KB file: 29,988-char stdout + persistedOutputPath + persistedOutputSize)
+    const stdout29988 = Array.from({ length: 500 }, (_, i) => `L${String(i + 1).padStart(4, "0")}: export const bigField_${i + 1} = "${"v".repeat(25)}";`).join("\n").slice(0, 29988);
+    const rPersistedRead = spawnSync(process.execPath, [postScript], {
+      input: JSON.stringify({
+        hook_event_name: "PostToolUse",
+        session_id: "s-persisted",
+        tool_name: "Bash",
+        tool_input: { command: "cat lib/code-analyzer.mjs" },
+        tool_response: {
+          stdout: stdout29988,
+          stderr: "",
+          interrupted: false,
+          isImage: false,
+          noOutputExpected: false,
+          persistedOutputPath: "/tmp/tool-results/br8bnxn88.txt",
+          persistedOutputSize: 48007,
+        },
+      }),
+      encoding: "utf8",
+      env,
+    });
+    assert.equal(rPersistedRead.status, 0);
+    assert.equal(rPersistedRead.stdout.trim(), "", "persistedOutputPath payload must NOT be trimmed or return updatedToolOutput");
+
+    // 4b. Borderline stdout + stderr > 30,000 without persistedOutputPath (Claude Code persists combined >30k to <persisted-output>)
+    const rBorderline = spawnSync(process.execPath, [postScript], {
+      input: JSON.stringify({
+        hook_event_name: "PostToolUse",
+        session_id: "s-persisted",
+        tool_name: "Bash",
+        tool_input: { command: "cat src/almost30k.js" },
+        tool_response: {
+          stdout: "a".repeat(29964),
+          stderr: "\nShell cwd was reset to /workspace/project-directory-path-here",
+          interrupted: false,
+          isImage: false,
+          noOutputExpected: false,
+        },
+      }),
+      encoding: "utf8",
+      env,
+    });
+    assert.equal(rBorderline.status, 0);
+    assert.equal(rBorderline.stdout.trim(), "", "combined stdout+stderr > 30k must NOT be trimmed");
+
+    // 4c. cmd-compress path (`npm test`) when persistedOutputPath is present must NOT compress, credit savings, or save a log file
+    const verboseTests = [
+      ...Array.from({ length: 160 }, (_, i) => `✓ test case #${i + 1} passed in 10ms`),
+      "Tests 160 passed (160)",
+    ].join("\n");
+    const rPersistedCmd = spawnSync(process.execPath, [postScript], {
+      input: JSON.stringify({
+        hook_event_name: "PostToolUse",
+        session_id: "s-persisted",
+        tool_name: "Bash",
+        tool_input: { command: "npm test" },
+        tool_response: {
+          stdout: verboseTests,
+          stderr: "",
+          interrupted: false,
+          isImage: false,
+          persistedOutputPath: "/tmp/tool-results/test-big.txt",
+          persistedOutputSize: 42000,
+        },
+      }),
+      encoding: "utf8",
+      env,
+    });
+    assert.equal(rPersistedCmd.status, 0);
+    assert.equal(rPersistedCmd.stdout.trim(), "", "persisted cmd-compress output must NOT be compressed");
+
+    // Verify ZERO false savings, ZERO rerun entries, ZERO saved command logs!
+    const prevEnv = process.env.CLAUDE_TURBO_STATE_DIR;
+    process.env.CLAUDE_TURBO_STATE_DIR = stateDir;
+    try {
+      assert.equal(readTotals().totalSavedTokens, 0, "persisted outputs must record 0 savedTokens");
+    } finally {
+      if (prevEnv === undefined) delete process.env.CLAUDE_TURBO_STATE_DIR;
+      else process.env.CLAUDE_TURBO_STATE_DIR = prevEnv;
+    }
+    const ctxFile = path.join(stateDir, "sessions", "s-persisted__main.ctx.json");
+    if (fs.existsSync(ctxFile)) {
+      const st = JSON.parse(fs.readFileSync(ctxFile, "utf8"));
+      assert.equal(Object.keys(st.pendingRerun || {}).length, 0, "must NOT store a rerun entry for persisted output");
+      assert.equal(Object.keys(st.shellOutputs || {}).length, 0, "must NOT store truncated persisted stdout in shellOutputs");
+    }
+    const logsDir = path.join(stateDir, "logs");
+    assert.equal(fs.existsSync(logsDir) ? fs.readdirSync(logsDir).length : 0, 0, "must NOT write command logs for already-persisted outputs");
+  });
+});
+
+describe("v1.10.2 fixes: shared-budget read_batch, honest code-lens savings, deduped auto-router handoff & context-report --since/ratio", () => {
+  test("1. read_batch uses 16k shared budget (190-line whole, small targets whole alongside large, 5 over-budget targets list exact missing ranges) + find_and_read exact continuation", () => {
+    const dir = path.join(tmpRoot, "v1102-batch-repo");
+    fs.mkdirSync(dir, { recursive: true });
+
+    // 1a. Single 190-line range (~11.4k chars, fits in 16,000) MUST return whole without 3500-char truncation!
+    const file190 = path.join(dir, "range190.js");
+    fs.writeFileSync(
+      file190,
+      Array.from({ length: 220 }, (_, i) => `export const line_${i + 1} = "${"a".repeat(32)}"; // row ${i + 1}`).join("\n")
+    );
+    const b190 = readBatchSymbols([{ path: file190, start_line: 1, end_line: 190 }], (p) => p);
+    assert.match(b190.text, /190: export const line_190/, "190-line range fitting in 16k chars must return whole");
+    assert.doesNotMatch(b190.text, /truncated/i, "190-line range fitting in 16k chars must NOT be truncated");
+
+    // 1b. One large target (~18k chars) + three small targets (~700 chars each): ALL THREE small targets return WHOLE,
+    //     and the large target gets the unused shared budget (>3500 chars!) with exact next start_line & end_line!
+    const bigF = path.join(dir, "large.js");
+    fs.writeFileSync(
+      bigF,
+      Array.from({ length: 300 }, (_, i) => `export const big_${i + 1} = "${"b".repeat(40)}"; // L${i + 1}`).join("\n")
+    );
+    const smallFiles = [1, 2, 3].map((n) => {
+      const p = path.join(dir, `small_${n}.js`);
+      fs.writeFileSync(
+        p,
+        Array.from({ length: 15 }, (_, i) => `export const s${n}_${i + 1} = ${i + 1};`).join("\n")
+      );
+      return p;
+    });
+    const bMixed = readBatchSymbols(
+      [
+        { path: bigF, start_line: 1, end_line: 300 },
+        { path: smallFiles[0], start_line: 1, end_line: 15 },
+        { path: smallFiles[1], start_line: 1, end_line: 15 },
+        { path: smallFiles[2], start_line: 1, end_line: 15 },
+      ],
+      (p) => p
+    );
+    for (let n = 1; n <= 3; n++) {
+      assert.match(bMixed.text, new RegExp(`15: export const s${n}_15`), `small target #${n} must return whole`);
+    }
+    // Large target must get far more than old 3500-char cap (at least line 150+!) and include exact next start_line & end_line=300
+    assert.match(bMixed.text, /150: export const big_150/, "unused budget from small targets must flow to large target");
+    assert.match(bMixed.text, /start_line=\d+,\s*end_line=300/, "truncated target must give exact next start_line and end_line");
+
+    // 1c. Five targets exceeding 16,000 budget must list EVERY cut/omitted target with exact path and range
+    const fiveFiles = [1, 2, 3, 4, 5].map((n) => {
+      const p = path.join(dir, `part_${n}.js`);
+      fs.writeFileSync(
+        p,
+        Array.from({ length: 120 }, (_, i) => `export const p${n}_${i + 1} = "${"c".repeat(42)}";`).join("\n")
+      );
+      return p;
+    });
+    const bFive = readBatchSymbols(
+      fiveFiles.map((p) => ({ path: p, start_line: 1, end_line: 120 })),
+      (p) => p
+    );
+    for (let n = 1; n <= 5; n++) {
+      assert.match(bFive.text, new RegExp(`part_${n}\\.js`), `all 5 targets must be accounted for (part_${n}.js)`);
+    }
+    assert.match(bFive.text, /start_line=\d+,\s*end_line=120/, "cut targets must report exact start_line and end_line");
+    assert.match(bFive.text, /INCOMPLETE batch/i, "over-budget batch must summarize missing ranges");
+
+    // Also verify when targets are completely omitted (tight maxTotalChars), every omitted target is listed with path & range
+    const bTight = readBatchSymbols(
+      fiveFiles.map((p, i) => ({ path: p, start_line: 10 + i, end_line: 100 + i })),
+      (p) => p,
+      { maxTotalChars: 2600 }
+    );
+    assert.match(bTight.text, /part_5\.js.*start_line=14,\s*end_line=104.*not returned/i, "unreturned target must be listed with exact path & range");
+
+    // 1d. find_and_read uses the same exact-continuation wording (`start_line=X, end_line=Y`) when a large symbol is truncated
+    const hugeFnFile = path.join(dir, "hugeFn.js");
+    const fnLines = ["export function giantWorker() {"];
+    for (let i = 1; i <= 140; i++) fnLines.push(`  const step_${i} = "${"z".repeat(40)}";`);
+    fnLines.push("  return step_140;");
+    fnLines.push("}");
+    fs.writeFileSync(hugeFnFile, fnLines.join("\n"));
+    const far = findAndReadSymbols(dir, { query: "giantWorker", maxMatches: 1 });
+    assert.match(far.text, /start_line=\d+,\s*end_line=143/, "find_and_read truncation must include exact start_line and end_line");
+  });
+
+  test("2. code-lens credits 0 real savedTokens for explicit ranges, symbol lookups & truncated reads (storing non-truncated symbol avoided reads separately)", () => {
+    const stateDir = path.join(tmpRoot, "v1102-metrics-state");
+    const repo = path.join(tmpRoot, "v1102-metrics-repo");
+    fs.mkdirSync(repo, { recursive: true });
+
+    const pkgFile = path.join(repo, "package.json");
+    fs.writeFileSync(pkgFile, JSON.stringify({ name: "demo", version: "1.0.0", scripts: Object.fromEntries(Array.from({ length: 40 }, (_, i) => [`s${i}`, `echo ${i}`])) }, null, 2));
+
+    const srcFile = path.join(repo, "service.js");
+    const srcLines = ["export function targetHelper() {", "  return 42;", "}"];
+    for (let i = 0; i < 200; i++) srcLines.push(`// filler comment line ${i} padding out the file size substantially`);
+    fs.writeFileSync(srcFile, srcLines.join("\n"));
+
+    // Huge symbol that will truncate in read_batch (must credit 0 savedTokens AND 0 estimatedAvoidedTokens!)
+    const truncFile = path.join(repo, "trunc.js");
+    const tLines = ["export function hugeBlock() {"];
+    for (let i = 0; i < 500; i++) tLines.push(`  const row_${i} = "${"q".repeat(45)}";`);
+    tLines.push("}");
+    fs.writeFileSync(truncFile, tLines.join("\n"));
+
+    const requests = [
+      // 1. Explicit 5-line range on package.json -> MUST credit 0 savedTokens AND 0 estimatedAvoidedTokens!
+      { jsonrpc: "2.0", id: 1, method: "tools/call", params: { name: "read_batch", arguments: { targets: [{ path: pkgFile, start_line: 1, end_line: 5 }] } } },
+      // 2. Explicit 5-line range via read_symbol -> MUST credit 0 savedTokens AND 0 estimatedAvoidedTokens!
+      { jsonrpc: "2.0", id: 2, method: "tools/call", params: { name: "read_symbol", arguments: { path: pkgFile, start_line: 1, end_line: 5 } } },
+      // 3. Symbol lookup via read_batch (clean, non-truncated) -> 0 totalSavedTokens, >0 estimatedAvoidedTokens!
+      { jsonrpc: "2.0", id: 3, method: "tools/call", params: { name: "read_batch", arguments: { targets: [{ path: srcFile, symbol: "targetHelper" }] } } },
+      // 4. Symbol lookup via find_and_read (clean, non-truncated) -> 0 totalSavedTokens, >0 estimatedAvoidedTokens!
+      { jsonrpc: "2.0", id: 4, method: "tools/call", params: { name: "find_and_read", arguments: { query: "targetHelper", path: repo } } },
+      // 5. Truncated symbol lookup via read_batch -> 0 totalSavedTokens AND 0 extra estimatedAvoidedTokens!
+      { jsonrpc: "2.0", id: 5, method: "tools/call", params: { name: "read_batch", arguments: { targets: [{ path: truncFile, symbol: "hugeBlock" }] } } },
+    ]
+      .map((r) => JSON.stringify(r))
+      .join("\n") + "\n";
+
+    const res = spawnSync(process.execPath, [path.join(PLUGIN_ROOT, "mcp", "code-lens.mjs")], {
+      input: requests,
+      encoding: "utf8",
+      env: { ...process.env, CLAUDE_TURBO_STATE_DIR: stateDir, CLAUDE_TURBO_NO_AUTOSTART: "1" },
+    });
+    assert.equal(res.status, 0, res.stderr);
+
+    const prevEnv = process.env.CLAUDE_TURBO_STATE_DIR;
+    process.env.CLAUDE_TURBO_STATE_DIR = stateDir;
+    try {
+      const totals = readTotals();
+      assert.equal(totals.totalSavedTokens, 0, `code-lens lookups must NOT inflate totalSavedTokens (got ${totals.totalSavedTokens})`);
+      assert.ok((totals.estimatedAvoidedTokens || 0) > 500, "non-truncated symbol lookups should track estimatedAvoidedTokens separately");
+      // Truncated read_batch (call #5 on truncFile) must NOT have contributed any avoided tokens
+      const metricsPath = path.join(stateDir, "metrics.jsonl");
+      const events = fs.existsSync(metricsPath)
+        ? fs.readFileSync(metricsPath, "utf8").trim().split(/\r?\n/).filter(Boolean).map((l) => JSON.parse(l))
+        : [];
+      for (const ev of events) {
+        assert.equal(ev.savedTokens || 0, 0, `no code-lens event may record savedTokens > 0: ${JSON.stringify(ev)}`);
+      }
+      assert.equal(
+        events.some((ev) => String(ev.file || "").includes("trunc") || (ev.truncated === true && (ev.estimatedAvoidedTokens || 0) > 0)),
+        false,
+        "truncated read must NEVER credit avoided tokens"
+      );
+    } finally {
+      if (prevEnv === undefined) delete process.env.CLAUDE_TURBO_STATE_DIR;
+      else process.env.CLAUDE_TURBO_STATE_DIR = prevEnv;
+    }
+  });
+
+  test("3. auto-router shares warnedContextLevels with post-tool-monitor: 3 prompts at 260k emit 1 hint total, 320k emits 1 more, re-arms on compaction, no duplicate from post-tool-monitor", () => {
+    const stateDir = path.join(tmpRoot, "v1102-router-dedup-state");
+    fs.mkdirSync(stateDir, { recursive: true });
+    const env = { ...process.env, CLAUDE_TURBO_STATE_DIR: stateDir };
+    const routerScript = path.join(PLUGIN_ROOT, "hooks", "auto-router.mjs");
+    const postScript = path.join(PLUGIN_ROOT, "hooks", "post-tool-monitor.mjs");
+    const compactScript = path.join(PLUGIN_ROOT, "hooks", "pre-compact.mjs");
+
+    const tPath = path.join(tmpRoot, "v1102-router-1m.jsonl");
+    const setContext = (tokens, ts) => {
+      fs.writeFileSync(
+        path.join(stateDir, "live-state.json"),
+        JSON.stringify({
+          updatedAt: new Date().toISOString(),
+          context_window: { used_percentage: (tokens / 1_000_000) * 100, context_window_size: 1_000_000 },
+        })
+      );
+      fs.appendFileSync(
+        tPath,
+        JSON.stringify({
+          type: "assistant",
+          timestamp: ts,
+          message: {
+            model: "claude-opus-5-6",
+            usage: { input_tokens: 1000, cache_creation_input_tokens: 4000, cache_read_input_tokens: tokens - 5000 },
+          },
+        }) + "\n"
+      );
+    };
+
+    const callRouter = (prompt) =>
+      spawnSync(process.execPath, [routerScript], {
+        input: JSON.stringify({ session_id: "s-shared-handoff", transcript_path: tPath, prompt }),
+        encoding: "utf8",
+        env,
+      });
+
+    const callPost = (cmd) =>
+      spawnSync(process.execPath, [postScript], {
+        input: JSON.stringify({
+          hook_event_name: "PostToolUse",
+          session_id: "s-shared-handoff",
+          transcript_path: tPath,
+          tool_name: "Bash",
+          tool_input: { command: cmd },
+          tool_response: { stdout: "ok", stderr: "", interrupted: false, isImage: false },
+        }),
+        encoding: "utf8",
+        env,
+      });
+
+    // Three prompts in a row at 260k -> EXACTLY ONE handoff hint total!
+    setContext(260_000, "2026-12-31T12:00:00.000Z");
+    const p1 = callRouter("continue checking the layout");
+    const p2 = callRouter("now check the next button");
+    const p3 = callRouter("looks good keep going");
+    const hints260 = [p1, p2, p3].filter((r) => /Auto \/handoff/.test(r.stdout)).length;
+    assert.equal(hints260, 1, `3 prompts at 260k must produce 1 handoff hint total (got ${hints260})`);
+
+    // PostToolUse at 260k must NOT repeat level 0 that auto-router already sent!
+    const postAt260 = callPost("echo at-260k");
+    assert.equal(postAt260.stdout.trim(), "", "post-tool-monitor must NOT repeat level 0 already sent by auto-router");
+
+    // Explicit task-switch prompt MAY still trigger a task-switch hint even after level 0 fired!
+    const pSwitch = callRouter("Let's switch to a different topic now");
+    assert.match(pSwitch.stdout, /Auto \/handoff \(Task switch detected\)/, "explicit task-switch hint may still appear");
+
+    // Climb to 320k -> ONE more hint (level 1), then silent on next prompt AND silent in post-tool-monitor!
+    setContext(320_000, "2026-12-31T12:05:00.000Z");
+    const p320a = callRouter("update the label");
+    const p320b = callRouter("check the spacing");
+    assert.match(p320a.stdout, /Auto \/handoff.*320k/, "320k must emit level 1 handoff hint");
+    assert.equal(p320b.stdout.trim(), "", "second prompt at 320k must stay silent");
+    assert.equal(callPost("echo at-320k").stdout.trim(), "", "post-tool-monitor must NOT repeat level 1 already sent by auto-router");
+
+    // Compaction -> resets shared state -> fires AGAIN at 260k!
+    spawnSync(process.execPath, [compactScript], {
+      input: JSON.stringify({ session_id: "s-shared-handoff", cwd: tmpRoot, trigger: "auto" }),
+      encoding: "utf8",
+      env,
+    });
+    fs.appendFileSync(tPath, JSON.stringify({ type: "system", subtype: "compact_boundary", timestamp: "2026-12-31T12:10:00.000Z" }) + "\n");
+    setContext(260_000, "2026-12-31T12:15:00.000Z");
+    const pAfterCompact = callRouter("continue after compaction");
+    assert.match(pAfterCompact.stdout, /Auto \/handoff/, "handoff must fire again after compaction");
+  });
+
+  test("4. context-report supports --since <date> filtering and reports code-lens reads to shell reads ratio", async () => {
+    const fakeClaude = path.join(tmpRoot, "v1102-report-claude");
+    const projDir = path.join(fakeClaude, "projects", "demo-since");
+    fs.mkdirSync(projDir, { recursive: true });
+
+    const lines = [
+      // Old entry (2026-12-20): 2 shell reads, 0 code-lens reads
+      JSON.stringify({
+        timestamp: "2026-12-20T10:00:00.000Z",
+        requestId: "req-old",
+        message: {
+          model: "claude-sonnet-4-6",
+          usage: { input_tokens: 1000, cache_creation_input_tokens: 1000, cache_read_input_tokens: 48_000 },
+          content: [
+            { type: "tool_use", id: "o1", name: "Bash", input: { command: "cat old.js" } },
+            { type: "tool_use", id: "o2", name: "Bash", input: { command: "sed -n 1,40p old2.js" } },
+          ],
+        },
+      }),
+      JSON.stringify({
+        timestamp: "2026-12-20T10:00:05.000Z",
+        message: {
+          content: [
+            { type: "tool_result", tool_use_id: "o1", content: "old content 1" },
+            { type: "tool_result", tool_use_id: "o2", content: "old content 2" },
+          ],
+        },
+      }),
+      // New entry (2026-12-31): 3 code-lens reads + 1 shell read + 1 show_dashboard (UI tool, not a read!)
+      JSON.stringify({
+        timestamp: "2026-12-31T10:00:00.000Z",
+        requestId: "req-new",
+        message: {
+          model: "claude-sonnet-4-6",
+          usage: { input_tokens: 1000, cache_creation_input_tokens: 1000, cache_read_input_tokens: 18_000 },
+          content: [
+            { type: "tool_use", id: "n1", name: "mcp__code-lens__find_and_read", input: { query: "foo" } },
+            { type: "tool_use", id: "n2", name: "mcp__code-lens__read_batch", input: { targets: [] } },
+            { type: "tool_use", id: "n3", name: "mcp__code-lens__read_symbol", input: { path: "a.js" } },
+            { type: "tool_use", id: "n4", name: "mcp__code-lens__show_dashboard", input: {} },
+            { type: "tool_use", id: "n5", name: "Bash", input: { command: "cat new.js" } },
+          ],
+        },
+      }),
+      JSON.stringify({
+        timestamp: "2026-12-31T10:00:05.000Z",
+        message: {
+          content: [
+            { type: "tool_result", tool_use_id: "n1", content: "fn foo" },
+            { type: "tool_result", tool_use_id: "n2", content: "batch" },
+            { type: "tool_result", tool_use_id: "n3", content: "sym" },
+            { type: "tool_result", tool_use_id: "n4", content: "dash" },
+            { type: "tool_result", tool_use_id: "n5", content: "new content" },
+          ],
+        },
+      }),
+    ];
+    fs.writeFileSync(path.join(projDir, "sess.jsonl"), lines.join("\n") + "\n");
+
+    const repSince = await generateContextReport({ claudeDir: fakeClaude, since: "2026-12-30" });
+    assert.equal(repSince.requests, 1, "--since 2026-12-30 must exclude 2026-12-20 request");
+    assert.equal(repSince.readAdoption.codeLensReadCalls, 3, "must count 3 code-lens read calls (excluding show_dashboard)");
+    assert.equal(repSince.readAdoption.shellReadCalls, 1, "must count 1 shell read call since 2026-12-30");
+    assert.equal(repSince.readAdoption.ratio, 3);
+    assert.equal(repSince.readAdoption.codeLensSharePct, 75);
+
+    const cli = path.join(PLUGIN_ROOT, "cli", "turbo.mjs");
+    const rCli = spawnSync(process.execPath, [cli, "context-report", "--claude-dir", fakeClaude, "--since", "2026-12-30"], { encoding: "utf8" });
+    assert.equal(rCli.status, 0, rCli.stderr);
+    assert.match(rCli.stdout, /Read Ratio.*3 code-lens reads \/ 1 shell reads/);
+    assert.match(rCli.stdout, /Since.*2026-12-30/);
+  });
+});
+
+describe("v1.10.3 fixes: long-line continuation loop & subagent context-report accounting", () => {
+  test("1. Long 20,000-char lines in read_symbol, read_batch & find_and_read never loop: show char count, advise char-range command, advance to next line, and terminate", () => {
+    const dir = path.join(tmpRoot, "v1103-longline-repo");
+    fs.mkdirSync(dir, { recursive: true });
+    const longFile = path.join(dir, "minified.js");
+    const line1 = `export function hugeBlob() { return "${"A".repeat(20000)}"; }`;
+    const line2 = `export const secondLine = "${"B".repeat(20000)}";`;
+    const line3 = `export const thirdLine = "${"C".repeat(20000)}";`;
+    fs.writeFileSync(longFile, [line1, line2, line3].join("\n"));
+
+    // 1a. Following continuation notes in read_batch ALWAYS moves forward and terminates in <= 3 calls!
+    let curStart = 1;
+    let curEnd = 3;
+    const seenStarts = [];
+    for (let step = 0; step < 6; step++) {
+      seenStarts.push(curStart);
+      const b = readBatchSymbols([{ path: longFile, start_line: curStart, end_line: curEnd }], (p) => p);
+      // Must state how many chars of the long line were shown AND give a working character-range command example
+      assert.match(b.text, /showed first [\d,]+\/[\d,]+ chars/i, `step ${step + 1} must state how many chars were shown`);
+      assert.match(b.text, /character-range command/i, `step ${step + 1} must mention character-range command`);
+      assert.match(b.text, /sed -n '\d+p'.*\|\s*cut -c\d+-\d+/, `step ${step + 1} must include working sed|cut char-range example`);
+
+      const cont = b.text.match(/start_line=(\d+),\s*end_line=(\d+)/);
+      if (!cont) break;
+      const nextStart = Number(cont[1]);
+      assert.ok(nextStart > curStart, `continuation must strictly advance past L${curStart} (got start_line=${nextStart})`);
+      curStart = nextStart;
+      curEnd = Number(cont[2]);
+    }
+    assert.deepEqual(seenStarts, [1, 2, 3], "following read_batch continuation notes must visit L1, L2, L3 and terminate cleanly");
+
+    // 1b. read_symbol follows the same non-looping continuation contract
+    const raw = fs.readFileSync(longFile, "utf8");
+    const sym1 = readSymbolSlice(raw, longFile, { startLine: 1, endLine: 3, maxChars: 4000 });
+    assert.equal(sym1.truncated, true);
+    assert.equal(sym1.nextStartLine, 2, "read_symbol must advance to line 2, not repeat line 1");
+    assert.match(sym1.text, /start_line=2,\s*end_line=3/);
+    assert.match(sym1.text, /cut -c\d+-\d+/);
+
+    const symLast = readSymbolSlice(raw, longFile, { startLine: 3, endLine: 3, maxChars: 4000 });
+    assert.equal(symLast.truncated, true);
+    assert.equal(symLast.nextStartLine, null, "final long line must have no nextStartLine");
+    assert.doesNotMatch(symLast.text, /start_line=/, "final long line must NOT tell Claude to continue with start_line");
+
+    // 1c. find_and_read on a long single-line symbol (over tight maxChars) AND a multi-line function with a 20,000-char body line:
+    //     never loops, states shown chars + char-range command, and following continuations moves forward and ends!
+    const farWideFile = path.join(dir, "wideSym.js");
+    fs.writeFileSync(farWideFile, `export function oneLineWide() { return "${"X".repeat(520)}"; }\n`);
+    const farWide = findAndReadSymbols(dir, { query: "oneLineWide", maxMatches: 1, maxChars: 650 });
+    assert.match(farWide.text, /showed first [\d,]+\/[\d,]+ chars/i);
+    assert.match(farWide.text, /character-range command/i);
+    assert.match(farWide.text, /sed -n '1p'.*\|\s*cut -c\d+-\d+/);
+    assert.doesNotMatch(farWide.text, /start_line=1\b/, "find_and_read must never loop on start_line=1");
+
+    const farBodyFile = path.join(dir, "bigBody.js");
+    fs.writeFileSync(farBodyFile, ["export function hugeBodyFn() {", `  return "${"Y".repeat(20000)}";`, "}"].join("\n"));
+    const farBody = findAndReadSymbols(dir, { query: "hugeBodyFn", maxMatches: 1 });
+    const farCont = farBody.text.match(/start_line=(\d+),\s*end_line=(\d+)/);
+    assert.ok(farCont, "find_and_read on multi-line 20k-body fn should give next start_line");
+    assert.equal(Number(farCont[1]), 2);
+    const follow1 = readBatchSymbols([{ path: farBodyFile, start_line: Number(farCont[1]), end_line: Number(farCont[2]) }], (p) => p);
+    assert.match(follow1.text, /showed first [\d,]+\/[\d,]+ chars/i);
+    assert.match(follow1.text, /sed -n '2p'.*\|\s*cut -c\d+-\d+/);
+    assert.match(follow1.text, /start_line=3,\s*end_line=3/);
+    const follow2 = readBatchSymbols([{ path: farBodyFile, start_line: 3, end_line: 3 }], (p) => p);
+    assert.match(follow2.text, /3: \}/);
+    assert.doesNotMatch(follow2.text, /start_line=/);
+  });
+
+  test("2. context-report counts isSidechain=true rows in subagent transcripts (skipping them in main transcripts) and reports main & subagent avg context separately", async () => {
+    const fakeClaude = path.join(tmpRoot, "v1103-subagent-claude");
+    const projDir = path.join(fakeClaude, "projects", "demo-sub");
+    const subDir = path.join(projDir, "sess-1", "subagents");
+    fs.mkdirSync(subDir, { recursive: true });
+
+    // Main transcript: 2 main requests (100k, 140k -> main avg 120k) + 1 mirrored isSidechain=true row (MUST be skipped!)
+    const mainLines = [
+      JSON.stringify({
+        timestamp: "2026-12-31T10:00:00.000Z",
+        requestId: "main-r1",
+        isSidechain: false,
+        message: {
+          model: "claude-opus-5-6",
+          usage: { input_tokens: 2000, cache_creation_input_tokens: 3000, cache_read_input_tokens: 95_000 }, // 100k
+          content: [{ type: "tool_use", id: "m1", name: "Bash", input: { command: "cat main.js" } }],
+        },
+      }),
+      JSON.stringify({
+        timestamp: "2026-12-31T10:00:05.000Z",
+        isSidechain: false,
+        message: { content: [{ type: "tool_result", tool_use_id: "m1", content: "m".repeat(400) }] }, // 100 tok * 1 later req = 100
+      }),
+      // Mirrored sidechain row in main file -> MUST NOT be counted in main or double-counted!
+      JSON.stringify({
+        timestamp: "2026-12-31T10:00:10.000Z",
+        requestId: "sub-r1",
+        isSidechain: true,
+        message: {
+          model: "claude-haiku-4-5",
+          usage: { input_tokens: 500, cache_creation_input_tokens: 500, cache_read_input_tokens: 19_000 }, // 20k
+          content: [],
+        },
+      }),
+      JSON.stringify({
+        timestamp: "2026-12-31T10:01:00.000Z",
+        requestId: "main-r2",
+        isSidechain: false,
+        message: {
+          model: "claude-opus-5-6",
+          usage: { input_tokens: 2000, cache_creation_input_tokens: 3000, cache_read_input_tokens: 135_000 }, // 140k
+          content: [],
+        },
+      }),
+    ];
+    fs.writeFileSync(path.join(projDir, "sess-1.jsonl"), mainLines.join("\n") + "\n");
+
+    // Subagent transcript: ALL rows marked isSidechain=true! 3 requests (20k, 40k, 60k -> subagent avg 40k)
+    // Tool result after req 1 (800 chars = 200 est. tokens) carried across 2 later requests -> 400 carried est. tokens!
+    const subLines = [
+      JSON.stringify({
+        timestamp: "2026-12-31T10:00:10.000Z",
+        requestId: "sub-r1",
+        isSidechain: true,
+        message: {
+          model: "claude-haiku-4-5",
+          usage: { input_tokens: 500, cache_creation_input_tokens: 500, cache_read_input_tokens: 19_000 }, // 20k
+          content: [{ type: "tool_use", id: "s1", name: "Bash", input: { command: "cat sub.js" } }],
+        },
+      }),
+      JSON.stringify({
+        timestamp: "2026-12-31T10:00:15.000Z",
+        isSidechain: true,
+        message: { content: [{ type: "tool_result", tool_use_id: "s1", content: "s".repeat(800) }] }, // 200 tok * 2 later reqs = 400
+      }),
+      JSON.stringify({
+        timestamp: "2026-12-31T10:00:20.000Z",
+        requestId: "sub-r2",
+        isSidechain: true,
+        message: {
+          model: "claude-haiku-4-5",
+          usage: { input_tokens: 1000, cache_creation_input_tokens: 1000, cache_read_input_tokens: 38_000 }, // 40k
+          content: [],
+        },
+      }),
+      JSON.stringify({
+        timestamp: "2026-12-31T10:00:30.000Z",
+        requestId: "sub-r3",
+        isSidechain: true,
+        message: {
+          model: "claude-haiku-4-5",
+          usage: { input_tokens: 1000, cache_creation_input_tokens: 1000, cache_read_input_tokens: 58_000 }, // 60k
+          content: [],
+        },
+      }),
+    ];
+    fs.writeFileSync(path.join(subDir, "agent-abc123.jsonl"), subLines.join("\n") + "\n");
+
+    const rep = await generateContextReport({ claudeDir: fakeClaude });
+    assert.equal(rep.mainRequests, 2, "main transcript must count only its 2 non-sidechain requests");
+    assert.equal(rep.subagentRequests, 3, "subagent transcript must count all 3 isSidechain=true requests");
+    assert.equal(rep.requests, 5, "total requests must equal main + subagent (no double counting)");
+    assert.equal(rep.mainAvgContextTokens, 120_000, "main average context must be (100k+140k)/2 = 120k");
+    assert.equal(rep.subagentAvgContextTokens, 40_000, "subagent average context must be (20k+40k+60k)/3 = 40k");
+    // Total Bash/PS (read/search) carried cost = 100 (main) + 400 (subagent) = 500!
+    const bashBucket = rep.carriedByTool.find((b) => b.tool === "Bash/PS (read/search)");
+    assert.ok(bashBucket, "Bash/PS (read/search) bucket must exist");
+    assert.equal(bashBucket.carriedTokensEst, 500, "subagent carried cost (400) must be included alongside main (100)");
+
+    // CLI text output must show main and subagent average context separately
+    const cli = path.join(PLUGIN_ROOT, "cli", "turbo.mjs");
+    const rCli = spawnSync(process.execPath, [cli, "context-report", "--claude-dir", fakeClaude], { encoding: "utf8" });
+    assert.equal(rCli.status, 0, rCli.stderr);
+    assert.match(rCli.stdout, /main avg 120\.0k/i);
+    assert.match(rCli.stdout, /subagent avg 40\.0k/i);
   });
 });
