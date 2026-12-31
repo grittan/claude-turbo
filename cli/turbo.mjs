@@ -173,6 +173,12 @@ function buildResolvedHooks(installRoot = PLUGIN_ROOT) {
         hooks: [{ type: "command", command: `node "${root}/hooks/post-tool-monitor.mjs"`, timeout: 5 }],
       },
     ],
+    PostToolUseFailure: [
+      {
+        matcher: "Bash|PowerShell",
+        hooks: [{ type: "command", command: `node "${root}/hooks/post-tool-monitor.mjs"`, timeout: 5 }],
+      },
+    ],
     PreCompact: [
       {
         matcher: "",

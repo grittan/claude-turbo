@@ -368,14 +368,13 @@ describe("lifecycle hooks & statusLine", () => {
     });
     assert.equal(rTargeted.stdout.trim(), "");
 
-    // 4. Safe Bash wrapped, unsafe Bash untouched
+    // 4. Safe Bash & PowerShell pass through PreToolUse untouched (compression runs in PostToolUse so user permission rules always match!)
     const rBash = spawnSync(process.execPath, [hookScript], {
       input: JSON.stringify({ tool_name: "Bash", tool_input: { command: "git status" }, cwd: tmpRoot }),
       encoding: "utf8",
       env,
     });
-    const outBash = JSON.parse(rBash.stdout);
-    assert.match(outBash.hookSpecificOutput.updatedInput.command, /cmd-wrap\.mjs/);
+    assert.equal(rBash.stdout.trim(), "", "PreToolUse must not rewrite Bash commands so allow/deny rules match verbatim");
 
     const rUnsafe = spawnSync(process.execPath, [hookScript], {
       input: JSON.stringify({ tool_name: "Bash", tool_input: { command: "git status | grep foo" }, cwd: tmpRoot }),
@@ -806,7 +805,7 @@ describe("usage-scanner & Web Dashboard UI server", () => {
       const snapRes = await fetch(`${url}/api/snapshot`);
       const snap = await snapRes.json();
       assert.equal(snap.hasRealData, true);
-      assert.equal(snap.version, "1.9.0");
+      assert.equal(snap.version, "1.9.1");
       assert.equal(snap.mode, "balanced");
       assert.ok(snap.promptCache && typeof snap.promptCache.status === "string");
       assert.ok(snap.plainSummary && typeof snap.plainSummary.text === "string");
@@ -854,12 +853,12 @@ describe("usage-scanner & Web Dashboard UI server", () => {
       // Verify /api/doctor & /api/audit endpoints
       const docRes = await fetch(`${url}/api/doctor`);
       const doc = await docRes.json();
-      assert.equal(doc.version, "1.9.0");
+      assert.equal(doc.version, "1.9.1");
       assert.ok(Array.isArray(doc.checks) && doc.checks.length >= 6);
 
       const auditRes = await fetch(`${url}/api/audit?demo=1`);
       const auditBody = await auditRes.json();
-      assert.equal(auditBody.version, "1.9.0");
+      assert.equal(auditBody.version, "1.9.1");
       assert.ok(auditBody.baselineTokens > 0);
       assert.ok(Array.isArray(auditBody.recommendations) && auditBody.recommendations.length > 0);
 
@@ -1202,7 +1201,7 @@ describe("v1.6.0 features: Bloat Auditor, Prompt-Cache TTL, Saved-Log Query, Ext
     );
 
     const rep = runBloatAudit({ claudeDir: fakeClaude, homeDir: fakeHome, projectDir: projDir, includeDesktop: false });
-    assert.equal(rep.version, "1.9.0");
+    assert.equal(rep.version, "1.9.1");
     assert.ok(rep.baselineTokens > 1500, "should sum bloated CLAUDE.md + MCP servers + skills + agents");
     const lens = rep.mcpServers.find((m) => m.name === "code-lens");
     const jira = rep.mcpServers.find((m) => m.name === "dormant-jira");
@@ -1621,19 +1620,18 @@ describe("v1.9.0 security, accuracy, concurrency & installer regression suite", 
       assert.equal(parsed.hookSpecificOutput.permissionDecision, "ask", `secret guard must ask on: ${exfil}`);
     }
 
-    // Wrappable commands (including npm install pkg and git status) rewrite updatedInput WITHOUT permissionDecision: "allow"
-    for (const cmd of ["npm install some-pkg", "git status"]) {
+    // Normal commands (npm install pkg, npm test, git status) are NOT rewritten in PreToolUse
+    // so Claude Code evaluates user allow/deny rules (e.g. Bash(npm install:*), Bash(npm test:*)) against the exact original command!
+    for (const cmd of ["npm install some-pkg", "npm test", "git status"]) {
       const r = spawnSync(process.execPath, [hookScript], {
         input: JSON.stringify({ tool_name: "Bash", tool_input: { command: cmd }, cwd: tmpRoot }),
         encoding: "utf8",
         env,
       });
-      const parsed = JSON.parse(r.stdout);
-      assert.match(parsed.hookSpecificOutput.updatedInput.command, /cmd-wrap\.mjs/);
-      assert.equal(parsed.hookSpecificOutput.permissionDecision, undefined, `must omit permissionDecision for: ${cmd}`);
+      assert.equal(r.stdout.trim(), "", `PreToolUse must not rewrite or auto-approve: ${cmd}`);
     }
 
-    // Even if a user manually configures bashCompression.permissionDecision = "allow", mutating npm install MUST NOT auto-approve
+    // Even if a user manually sets bashCompression.permissionDecision = "allow", PreToolUse still never rewrites or auto-approves Bash
     const allowState = path.join(tmpRoot, "v19-perm-allow-override");
     fs.mkdirSync(allowState, { recursive: true });
     fs.writeFileSync(path.join(allowState, "config.json"), JSON.stringify({ bashCompression: { permissionDecision: "allow" } }));
@@ -1642,7 +1640,7 @@ describe("v1.9.0 security, accuracy, concurrency & installer regression suite", 
       encoding: "utf8",
       env: { ...process.env, CLAUDE_TURBO_STATE_DIR: allowState },
     });
-    assert.equal(JSON.parse(rNpmOverride.stdout).hookSpecificOutput.permissionDecision, undefined);
+    assert.equal(rNpmOverride.stdout.trim(), "");
 
     // Grep rewrite must omit permissionDecision
     const rGrep = spawnSync(process.execPath, [hookScript], {
@@ -2038,5 +2036,176 @@ describe("v1.9.0 security, accuracy, concurrency & installer regression suite", 
     const cBuild = compressOutput(buildOut, { kind: "build", exitCode: 0 });
     assert.match(cBuild.text, /deprecated API call in src\/legacy\.ts:14/);
     assert.match(cBuild.text, /built in 2\.31s/);
+  });
+
+  test("10. Order-independent secret & safety parsers catch PowerShell/Bash aliases, abbreviated flags, subshells, git -C & .NET file reads", () => {
+    const stateDir = path.join(tmpRoot, "v191-order-state");
+    const env = { ...process.env, CLAUDE_TURBO_STATE_DIR: stateDir };
+    const guardScript = path.join(PLUGIN_ROOT, "hooks", "pre-tool-guard.mjs");
+
+    const mustDecide = [
+      // Exact cases from v1.9.0 audit
+      { tool_name: "PowerShell", command: "Remove-Item C:\\ -Recurse -Force", expected: "deny" },
+      { tool_name: "PowerShell", command: "Remove-Item ~/Documents -Recurse -Force", expected: "ask" },
+      { tool_name: "PowerShell", command: "Remove-Item -Recurse -Force $env:USERPROFILE\\Documents", expected: "ask" },
+      { tool_name: "PowerShell", command: "[IO.File]::ReadAllText('.env')", expected: "ask" },
+      { tool_name: "Bash", command: 'rm -rf "/c/Users/name/Documents"', expected: "ask" },
+      { tool_name: "Bash", command: "git -C x push -f", expected: "ask" },
+      { tool_name: "Bash", command: "cp .env x.txt", expected: "ask" },
+      { tool_name: "Bash", command: "source .env", expected: "ask" },
+      { tool_name: "Bash", command: "bash -c 'cat .env'", expected: "ask" },
+      // Aliases (rm, ri, del, rd) + abbreviated flags (-r, -fo) in any order
+      { tool_name: "PowerShell", command: "ri C:\\ -r -fo", expected: "deny" },
+      { tool_name: "PowerShell", command: "del ~/Documents -r -fo", expected: "ask" },
+      { tool_name: "PowerShell", command: "rd -fo -r $env:USERPROFILE\\Documents", expected: "ask" },
+      { tool_name: "PowerShell", command: "rm -r -fo C:\\", expected: "deny" },
+      { tool_name: "PowerShell", command: "[System.IO.File]::ReadAllLines(\".env.production\")", expected: "ask" },
+      { tool_name: "Bash", command: ". .env", expected: "ask" },
+      { tool_name: "Bash", command: "bash -c 'rm -rf /'", expected: "deny" },
+      { tool_name: "Bash", command: "git --git-dir=.git -C repo push --force origin feature", expected: "ask" },
+    ];
+
+    for (const tc of mustDecide) {
+      const r = spawnSync(process.execPath, [guardScript], {
+        input: JSON.stringify({ tool_name: tc.tool_name, tool_input: { command: tc.command }, cwd: tmpRoot }),
+        encoding: "utf8",
+        env,
+      });
+      assert.ok(r.stdout.trim(), `expected ${tc.expected} decision for ${tc.tool_name}: ${tc.command}`);
+      const parsed = JSON.parse(r.stdout);
+      assert.equal(
+        parsed.hookSpecificOutput.permissionDecision,
+        tc.expected,
+        `${tc.tool_name} "${tc.command}" must return ${tc.expected}`
+      );
+    }
+
+    // Zero false positives on safe sibling commands
+    const mustPass = [
+      { tool_name: "PowerShell", command: "Remove-Item ./dist -r -fo" },
+      { tool_name: "PowerShell", command: "[IO.File]::ReadAllText('.env.example')" },
+      { tool_name: "Bash", command: "git -C repo push --force-with-lease origin main" },
+      { tool_name: "Bash", command: "cp .env.example .env.template" },
+    ];
+    for (const tc of mustPass) {
+      const r = spawnSync(process.execPath, [guardScript], {
+        input: JSON.stringify({ tool_name: tc.tool_name, tool_input: { command: tc.command }, cwd: tmpRoot }),
+        encoding: "utf8",
+        env,
+      });
+      assert.equal(r.stdout.trim(), "", `safe command must pass untouched: ${tc.command}`);
+    }
+  });
+
+  test("11. PostToolUse compresses Bash & PowerShell outputs via updatedToolOutput without PreToolUse command rewriting (+ PostToolUseFailure)", () => {
+    const stateDir = path.join(tmpRoot, "v191-post-compress-state");
+    fs.mkdirSync(stateDir, { recursive: true });
+    const env = { ...process.env, CLAUDE_TURBO_STATE_DIR: stateDir };
+    const preScript = path.join(PLUGIN_ROOT, "hooks", "pre-tool-guard.mjs");
+    const postScript = path.join(PLUGIN_ROOT, "hooks", "post-tool-monitor.mjs");
+
+    // 11a. PreToolUse leaves npm test and npm install completely untouched so Bash(npm test:*) allow & Bash(npm install:*) deny rules work verbatim
+    for (const cmd of ["npm test", "npm install lodash"]) {
+      const rPre = spawnSync(process.execPath, [preScript], {
+        input: JSON.stringify({ tool_name: "Bash", tool_input: { command: cmd }, cwd: tmpRoot }),
+        encoding: "utf8",
+        env,
+      });
+      assert.equal(rPre.stdout.trim(), "", `PreToolUse must never rewrite "${cmd}"`);
+    }
+
+    // 11b. PostToolUse compresses verbose Bash test output via updatedToolOutput while preserving exact response object shape
+    const verboseTests = [
+      ...Array.from({ length: 140 }, (_, i) => `✓ unit test case #${i + 1} completed in 12ms`),
+      "Tests 140 passed (140)",
+      "Duration 1.42s",
+    ].join("\n");
+
+    const rPost = spawnSync(process.execPath, [postScript], {
+      input: JSON.stringify({
+        hook_event_name: "PostToolUse",
+        session_id: "sess-post-comp",
+        tool_name: "Bash",
+        tool_input: { command: "npm test" },
+        tool_response: { stdout: verboseTests, stderr: "", interrupted: false, isImage: false },
+      }),
+      encoding: "utf8",
+      env,
+    });
+    assert.equal(rPost.status, 0);
+    const outPost = JSON.parse(rPost.stdout);
+    assert.equal(outPost.hookSpecificOutput.hookEventName, "PostToolUse");
+    assert.equal(outPost.hookSpecificOutput.updatedToolOutput.interrupted, false);
+    assert.equal(outPost.hookSpecificOutput.updatedToolOutput.isImage, false);
+    assert.equal(outPost.hookSpecificOutput.updatedToolOutput.stderr, "");
+    assert.match(outPost.hookSpecificOutput.updatedToolOutput.stdout, /140 passed/);
+    assert.ok(
+      outPost.hookSpecificOutput.updatedToolOutput.stdout.length < verboseTests.length * 0.25,
+      "PostToolUse updatedToolOutput must dramatically compress verbose passing tests"
+    );
+
+    // 11c. Also works for PowerShell verbose git diff with lockfile noise & logs savings
+    const noisyDiff = [
+      "diff --git a/src/index.ts b/src/index.ts",
+      "+export const v = 2;",
+      "diff --git a/package-lock.json b/package-lock.json",
+      ...Array.from({ length: 120 }, (_, i) => `+  "dep-${i}": "1.0.0"`),
+    ].join("\n");
+    const rPsDiff = spawnSync(process.execPath, [postScript], {
+      input: JSON.stringify({
+        hook_event_name: "PostToolUse",
+        session_id: "sess-post-comp",
+        tool_name: "PowerShell",
+        tool_input: { command: "git diff" },
+        tool_response: { stdout: noisyDiff, stderr: "", interrupted: false, isImage: false },
+      }),
+      encoding: "utf8",
+      env,
+    });
+    const outPsDiff = JSON.parse(rPsDiff.stdout);
+    assert.match(outPsDiff.hookSpecificOutput.updatedToolOutput.stdout, /lockfile\/generated diff omitted/);
+    assert.match(outPsDiff.hookSpecificOutput.updatedToolOutput.stdout, /\+export const v = 2;/);
+
+    const prevEnv = process.env.CLAUDE_TURBO_STATE_DIR;
+    process.env.CLAUDE_TURBO_STATE_DIR = stateDir;
+    try {
+      const totals = readTotals();
+      assert.ok(totals.byKind.bash_test?.savedTokens > 500, "PostToolUse compression must record real bash_test savings");
+      assert.ok(totals.byKind["bash_git-diff"]?.savedTokens > 300, "PostToolUse compression must record real git-diff savings");
+    } finally {
+      if (prevEnv === undefined) delete process.env.CLAUDE_TURBO_STATE_DIR;
+      else process.env.CLAUDE_TURBO_STATE_DIR = prevEnv;
+    }
+
+    // 11d. PostToolUseFailure triggers Auto /smart-debug after 2 consecutive failures (without updatedToolOutput)
+    const hooksJson = JSON.parse(fs.readFileSync(path.join(PLUGIN_ROOT, "hooks", "hooks.json"), "utf8"));
+    assert.match(hooksJson.hooks.PostToolUseFailure[0].matcher, /PowerShell/);
+
+    spawnSync(process.execPath, [postScript], {
+      input: JSON.stringify({
+        hook_event_name: "PostToolUseFailure",
+        session_id: "sess-fail-evt",
+        tool_name: "PowerShell",
+        tool_input: { command: "npm test" },
+        error: "Exit code 1\nAssertionError: boom",
+      }),
+      encoding: "utf8",
+      env,
+    });
+    const rFail2 = spawnSync(process.execPath, [postScript], {
+      input: JSON.stringify({
+        hook_event_name: "PostToolUseFailure",
+        session_id: "sess-fail-evt",
+        tool_name: "PowerShell",
+        tool_input: { command: "npm test" },
+        error: "Exit code 1\nAssertionError: still failing",
+      }),
+      encoding: "utf8",
+      env,
+    });
+    const outFail2 = JSON.parse(rFail2.stdout);
+    assert.equal(outFail2.hookSpecificOutput.hookEventName, "PostToolUseFailure");
+    assert.equal(outFail2.hookSpecificOutput.updatedToolOutput, undefined);
+    assert.match(outFail2.hookSpecificOutput.additionalContext, /Auto \/smart-debug/);
   });
 });

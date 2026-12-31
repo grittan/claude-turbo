@@ -4,17 +4,17 @@
 //   prevents duplicate unbounded re-reads of unchanged FULL reads in the same session (cleared on PreCompact);
 //   auto-caps huge unbounded source reads and injects full structural outline WITHOUT auto-approving.
 // - Grep: protects sensitive files (.env/keys) and caps unbounded Grep calls lacking head_limit WITHOUT auto-approving.
-// - Bash/PowerShell: enforces destructive-command & secret-read guards (including piped commands like `cat .env | head`);
-//   wraps strictly whitelisted Bash commands via cmd-wrap.mjs WITHOUT bypassing user permission prompts.
+// - Bash/PowerShell: enforces order-independent destructive-command & secret-access guards
+//   WITHOUT rewriting commands, so all Claude Code allow/deny/ask permission rules match the exact
+//   original command (output compression runs cleanly in PostToolUse via updatedToolOutput).
 // Fails open safely on any unexpected input so Claude Code is never disrupted.
 
 import fs from "node:fs";
 import path from "node:path";
-import { classifyCommand } from "../lib/cmd-compress.mjs";
 import { extractOutline, formatOutline } from "../lib/code-analyzer.mjs";
-import { PLUGIN_ROOT, atomicWriteFileSync, estimateTokens, getStateDir, loadConfig, recordMetric } from "../lib/config.mjs";
+import { atomicWriteFileSync, estimateTokens, getStateDir, loadConfig, recordMetric } from "../lib/config.mjs";
 import { isNoisyFile } from "../lib/ignore.mjs";
-import { checkDangerousBashCommand, checkSensitiveFilePath, scanTextForSecrets } from "../lib/secret-guard.mjs";
+import { checkDangerousBashCommand, checkSensitiveFilePath, detectSensitiveShellAccess, scanTextForSecrets } from "../lib/secret-guard.mjs";
 
 async function readStdin() {
   const chunks = [];
@@ -65,73 +65,6 @@ function checkSensitiveGlob(globStr) {
     return { sensitive: true, reason: `sensitive glob pattern (${raw})` };
   }
   return { sensitive: false, reason: null };
-}
-
-function tokenizeShellSegment(seg) {
-  const tokens = [];
-  const rx = /"([^"]*)"|'([^']*)'|(\S+)/g;
-  let m;
-  while ((m = rx.exec(seg)) !== null) {
-    tokens.push(m[1] ?? m[2] ?? m[3] ?? "");
-  }
-  return tokens;
-}
-
-const SHELL_READ_CMDS = new Set([
-  "cat", "type", "get-content", "gc", "head", "tail", "more", "less",
-  "bat", "nl", "awk", "sed", "grep", "egrep", "fgrep", "rg", "ag",
-  "select-string", "sls", "findstr", "base64", "strings", "xxd", "od",
-  "cut", "sort", "uniq", "tr", "wc", "jq", "yq",
-]);
-
-function detectSensitiveShellRead(command) {
-  const trimmed = String(command || "").trim();
-  if (!trimmed) return null;
-
-  // Check shell input redirection `< .env` anywhere in the command
-  const redirRx = /<\s*(?:"([^"]+)"|'([^']+)'|([^\s;|&><]+))/g;
-  let rm;
-  while ((rm = redirRx.exec(trimmed)) !== null) {
-    const target = (rm[1] || rm[2] || rm[3] || "").trim();
-    const sens = checkSensitiveFilePath(target);
-    if (sens.sensitive) return sens;
-  }
-
-  // Inspect every piped or chained segment (`cat .env | head`, `Get-Content .env | ...`, `curl -d@.env ...`)
-  const segments = trimmed.split(/(?:&&|\|\||[;|\n\r]+)/);
-  for (const seg of segments) {
-    const tokens = tokenizeShellSegment(seg.trim());
-    if (tokens.length === 0) continue;
-    let idx = 0;
-    while (idx < tokens.length && (/^(?:sudo|env|command|time)$/i.test(tokens[idx]) || /^[A-Za-z_]\w*=/.test(tokens[idx]))) {
-      idx++;
-    }
-    const cmd = (tokens[idx] || "").toLowerCase();
-    if (!cmd) continue;
-
-    // Catch curl reading a sensitive file via @path (e.g. `curl -d@.env`, `curl --json @.env`, `curl -F f=@.env`)
-    if (cmd === "curl") {
-      for (let i = idx + 1; i < tokens.length; i++) {
-        const atIdx = tokens[i].indexOf("@");
-        if (atIdx >= 0) {
-          const candidate = tokens[i].slice(atIdx + 1).replace(/^["']|["']$/g, "");
-          const sens = checkSensitiveFilePath(candidate);
-          if (sens.sensitive) return sens;
-        }
-      }
-      continue;
-    }
-
-    if (SHELL_READ_CMDS.has(cmd)) {
-      for (let i = idx + 1; i < tokens.length; i++) {
-        const tok = tokens[i];
-        if (!tok || tok.startsWith("-")) continue;
-        const sens = checkSensitiveFilePath(tok);
-        if (sens.sensitive) return sens;
-      }
-    }
-  }
-  return null;
 }
 
 function handleRead(toolInput, cwd, sessionId, cfg) {
@@ -477,15 +410,16 @@ function handleBash(toolName, toolInput, cwd, cfg) {
     }
   }
 
-  // 2. Shell secret-read guard across ALL segments (cathes `cat .env | head`, `Get-Content .env`, `curl -d@.env`, `< .env`)
+  // 2. Shell secret-access guard across ALL segments, subshells & inline .NET/script reads
+  //    (catches `cat .env | head`, `cp .env x.txt`, `source .env`, `bash -c 'cat .env'`, `[IO.File]::ReadAllText('.env')`)
   if (secGuard.enabled !== false && secGuard.protectSensitiveFiles !== false) {
-    const sensShell = detectSensitiveShellRead(trimmed);
+    const sensShell = detectSensitiveShellAccess(trimmed);
     if (sensShell) {
       respond({
         hookEventName: "PreToolUse",
         permissionDecision: "ask",
         permissionDecisionReason:
-          `[claude-turbo secret guard] Confirm reading ${sensShell.reason} via ${toolName} into model context (tip: inspect .env.example instead).`,
+          `[claude-turbo secret guard] Confirm accessing ${sensShell.reason} via ${toolName} (tip: inspect .env.example instead).`,
       });
       return;
     }
@@ -540,36 +474,10 @@ function handleBash(toolName, toolInput, cwd, cfg) {
     }
   }
 
-  // 4. Whitelisted verbose Bash command output compression (never auto-approves!)
-  if (toolName !== "Bash") return;
-  const bashCfg = cfg.bashCompression || {};
-  if (bashCfg.enabled === false) return;
-
-  const cls = classifyCommand(command);
-  if (!cls.wrappable) return;
-
-  const wrapScript = path.join(PLUGIN_ROOT, "hooks", "cmd-wrap.mjs").replace(/\\/g, "/");
-  const cwdFlag = cls.cwdDir ? ` --cwd "${cls.cwdDir.replace(/"/g, "")}"` : "";
-  const wrappedCmd = `node "${wrapScript}" --kind ${cls.kind}${cwdFlag} -- ${cls.innerCommand || command}`;
-
-  const hookOut = {
-    hookEventName: "PreToolUse",
-    updatedInput: {
-      ...toolInput,
-      command: wrappedCmd,
-    },
-  };
-  // Default "passthrough" omits permissionDecision so Claude Code evaluates user permission rules & prompts normally.
-  // Explicit "ask" always prompts; explicit "allow" is only honored for strictly read-only inspection commands.
-  if (bashCfg.permissionDecision === "ask") {
-    hookOut.permissionDecision = "ask";
-    hookOut.permissionDecisionReason = `[claude-turbo] Compressing verbose ${cls.kind} output to save tokens.`;
-  } else if (bashCfg.permissionDecision === "allow" && cls.readOnly === true) {
-    hookOut.permissionDecision = "allow";
-    hookOut.permissionDecisionReason = `[claude-turbo] Compressing read-only ${cls.kind} output to save tokens.`;
-  }
-
-  respond(hookOut);
+  // Note: Bash/PowerShell output compression runs in PostToolUse (via updatedToolOutput)
+  // WITHOUT rewriting tool_input.command here — so Claude Code evaluates every user
+  // allow/deny/ask permission rule (e.g. Bash(npm install:*), Bash(npm test:*)) against
+  // the exact original command.
 }
 
 async function main() {

@@ -2,6 +2,21 @@
 
 All notable changes to **claude-turbo** are documented in this file.
 
+## [1.9.1] — 2026-12-30
+
+### Security & Permission-Rule Hardening
+- **Zero Command Rewriting in `PreToolUse` — Moved Shell Output Compression to `PostToolUse` (`updatedToolOutput`) (`hooks/pre-tool-guard.mjs`, `hooks/post-tool-monitor.mjs`, `hooks/hooks.json`, `cli/turbo.mjs`)**:
+  - Because Claude Code evaluates `allow` / `deny` / `ask` permission rules against the rewritten `updatedInput` (so wrapping `npm install pkg` or `npm test` inside `node cmd-wrap.mjs` could miss `Bash(npm install:*)` deny rules or `Bash(npm test:*)` allow rules), `PreToolUse` no longer rewrites `Bash` or `PowerShell` commands at all.
+  - Verbose `Bash` and `PowerShell` command output compression now runs cleanly in `PostToolUse` via Claude Code's native `updatedToolOutput` (preserving the exact `{ stdout, stderr, interrupted, isImage }` response shape and saving truncated raw logs privately to `~/.claude-turbo/logs/`), so every user permission rule matches the exact original command 100% of the time.
+  - Added `PostToolUseFailure` hook (`Bash|PowerShell`) so non-zero command failures continue to drive automatic `/smart-debug`.
+- **Order-Independent Argument & Subshell Parsing for Secret & Safety Guards (`lib/secret-guard.mjs`, `hooks/pre-tool-guard.mjs`)**:
+  - Replaced order-dependent regexes with a quote-aware tokenizer, subshell unwrapper (`bash -c`, `sh -c`, `powershell -c`, `cmd /c`), and order-independent flag/target parsers covering:
+    - PowerShell & Unix delete aliases (`rm`, `Remove-Item`, `ri`, `del`, `erase`, `rmdir`, `rd`) and abbreviated flags (`-r`, `-fo`, `-rec`, `-for`, `/s`) in **any argument order** (`Remove-Item C:\ -Recurse -Force` → `deny`; `Remove-Item ~/Documents -Recurse -Force` and `Remove-Item -Recurse -Force $env:USERPROFILE\Documents` → `ask`; `rm -rf "/c/Users/<user>/Documents"` → `ask`).
+    - Order-independent `git` global option parsing (`git -C x push -f` → `ask`, while `git -C x push --force-with-lease` remains allowed).
+    - Expanded sensitive-file shell access detection catching `cp .env x.txt`, `source .env`, `. .env`, `bash -c 'cat .env'`, and inline `.NET` / script reads like `[IO.File]::ReadAllText('.env')` (while still allowing `.env.example`).
+
+---
+
 ## [1.9.0] — 2026-12-30
 
 ### Security & Critical Bug Fixes (Full Code-Audit Hardening Release)
