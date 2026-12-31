@@ -103,8 +103,9 @@ function maybeCompressShellOutput(payload, toolInput, isFailureEvent, failed, cf
 
   const command = String(toolInput?.command || "").trim();
   const cls = classifyCommand(command);
-  const kind = cls.kind || (rawText.length > 4000 || rawText.split("\n").length > 80 ? "generic" : null);
-  if (!kind) return null;
+  // Only compress explicitly recognized command kinds (never truncate arbitrary file reads/searches like cat, sed -n, Get-Content, grep, node script.js)
+  if (!cls.wrappable || !cls.kind) return null;
+  const kind = cls.kind;
 
   const maxChars = bashCfg.maxOutputChars ?? 8000;
   const maxLines = bashCfg.maxOutputLines ?? 150;
@@ -118,13 +119,12 @@ function maybeCompressShellOutput(payload, toolInput, isFailureEvent, failed, cf
   let finalOut = compressed.text;
   let savedLogName = null;
 
-  if ((compressed.truncated || compressed.savedTokensEst >= 150) && saveFullLog) {
+  // Only persist a (secret-redacted) log to disk when output was actually truncated
+  if (compressed.truncated && saveFullLog) {
     try {
       const logFile = savePrivateCommandLog(rawText);
-      if (compressed.truncated) {
-        savedLogName = path.basename(logFile);
-        finalOut += `\n[full output saved: ${savedLogName} — use code-lens query_log(log_file="${savedLogName}", mode="errors" or query="...") instead of reading raw log]`;
-      }
+      savedLogName = path.basename(logFile);
+      finalOut += `\n[full output saved: ${savedLogName} — use code-lens query_log(log_file="${savedLogName}", mode="errors" or query="...") instead of reading raw log]`;
     } catch {
       // ignore log failures
     }

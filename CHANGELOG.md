@@ -2,6 +2,22 @@
 
 All notable changes to **claude-turbo** are documented in this file.
 
+## [1.9.2] — 2026-12-30
+
+### Fixed
+- **Removed `"generic"` Output-Truncation Fallback (`hooks/post-tool-monitor.mjs`, `lib/cmd-compress.mjs`)**:
+  - `maybeCompressShellOutput` now strictly compresses ONLY command kinds explicitly recognized by `classifyCommand` — never truncating arbitrary file reads, searches, or script outputs (`cat`, `sed -n`, `head`, `Get-Content`, `grep`, `rg`, `git show <rev>:<path>`, `node script.js`).
+- **Secret Redaction & Truncation-Only Persistence in `savePrivateCommandLog` (`lib/secret-guard.mjs`, `lib/log-search.mjs`, `hooks/post-tool-monitor.mjs`, `hooks/cmd-wrap.mjs`)**:
+  - Added `redactSecrets()` and wired it unconditionally into `savePrivateCommandLog()` so live API tokens, PEM keys, Bearer headers, URL credentials, and `KEY=` / `TOKEN=` / `SECRET=` / `PASSWORD=` values are redacted before writing to disk.
+  - Stopped writing `.log` files when nothing was truncated (`compressed.truncated` required).
+- **Eliminated Secret-Guard False Positives (`lib/secret-guard.mjs`)**:
+  - Added expression-first argument parsing for `jq`, `yq`, `awk`, `sed`, `grep`, `rg`, `Select-String`, and `findstr` so filter/pattern arguments like `jq .data.key x.json` and `jq '.api.key' x.json` are no longer misread as `.key` file paths.
+  - Added POSIX heredoc parsing so non-shell heredoc bodies (`cat > notes.md <<'E'\nrm -rf /\nE`) are not executed/denied as commands, while shell-fed heredocs (`bash <<E\nrm -rf /\nE`) are still caught.
+- **Closed Remaining Secret & Safety Guard Misses (`lib/secret-guard.mjs`)**:
+  - Now catches subshell grouping `(rm -rf ~)` (`deny`), command substitution `echo $(cat .env)` (`ask`), `find ~ -delete` (`deny`) / `find ~/Documents -delete` (`ask`), sensitive glob patterns like `cat .en*` (`ask`), and forced Git refspecs like `git push origin +main` (`ask`).
+
+---
+
 ## [1.9.1] — 2026-12-30
 
 ### Security & Permission-Rule Hardening

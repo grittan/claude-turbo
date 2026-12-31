@@ -13,7 +13,7 @@ import { ensureDashboardRunning } from "../lib/ensure-dashboard.mjs";
 import { loadGitignoreMatcher, isNoisyFile } from "../lib/ignore.mjs";
 import { isPrivateOrLocalHostname, probeLocalLlm, runLocalOffload, validateLocalLlmEndpoint } from "../lib/local-llm.mjs";
 import { generateLanFirewallBat, generateUnixWorkerSh, generateWindowsWorkerBat, getCopyableOneLiner, getLanHostInfo, sanitizeOllamaModel } from "../lib/ollama-setup.mjs";
-import { querySavedLog, summarizeLogErrors } from "../lib/log-search.mjs";
+import { listSavedLogs, querySavedLog, savePrivateCommandLog, summarizeLogErrors } from "../lib/log-search.mjs";
 import { addProjectNote, formatProjectMemoryLine, readProjectMemory, recordEditedFile, recordVerifiedCommand } from "../lib/project-memory.mjs";
 import { optimizePrompt } from "../lib/prompt-optimizer.mjs";
 import { buildDashboardSnapshot, clearTranscriptCache, computePromptCacheTelemetry, findActiveFiveHourBlock, readDesktopPlanUsage, scanClaudeTranscripts } from "../lib/usage-scanner.mjs";
@@ -805,7 +805,7 @@ describe("usage-scanner & Web Dashboard UI server", () => {
       const snapRes = await fetch(`${url}/api/snapshot`);
       const snap = await snapRes.json();
       assert.equal(snap.hasRealData, true);
-      assert.equal(snap.version, "1.9.1");
+      assert.equal(snap.version, "1.9.2");
       assert.equal(snap.mode, "balanced");
       assert.ok(snap.promptCache && typeof snap.promptCache.status === "string");
       assert.ok(snap.plainSummary && typeof snap.plainSummary.text === "string");
@@ -853,12 +853,12 @@ describe("usage-scanner & Web Dashboard UI server", () => {
       // Verify /api/doctor & /api/audit endpoints
       const docRes = await fetch(`${url}/api/doctor`);
       const doc = await docRes.json();
-      assert.equal(doc.version, "1.9.1");
+      assert.equal(doc.version, "1.9.2");
       assert.ok(Array.isArray(doc.checks) && doc.checks.length >= 6);
 
       const auditRes = await fetch(`${url}/api/audit?demo=1`);
       const auditBody = await auditRes.json();
-      assert.equal(auditBody.version, "1.9.1");
+      assert.equal(auditBody.version, "1.9.2");
       assert.ok(auditBody.baselineTokens > 0);
       assert.ok(Array.isArray(auditBody.recommendations) && auditBody.recommendations.length > 0);
 
@@ -1201,7 +1201,7 @@ describe("v1.6.0 features: Bloat Auditor, Prompt-Cache TTL, Saved-Log Query, Ext
     );
 
     const rep = runBloatAudit({ claudeDir: fakeClaude, homeDir: fakeHome, projectDir: projDir, includeDesktop: false });
-    assert.equal(rep.version, "1.9.1");
+    assert.equal(rep.version, "1.9.2");
     assert.ok(rep.baselineTokens > 1500, "should sum bloated CLAUDE.md + MCP servers + skills + agents");
     const lens = rep.mcpServers.find((m) => m.name === "code-lens");
     const jira = rep.mcpServers.find((m) => m.name === "dormant-jira");
@@ -2207,5 +2207,232 @@ describe("v1.9.0 security, accuracy, concurrency & installer regression suite", 
     assert.equal(outFail2.hookSpecificOutput.hookEventName, "PostToolUseFailure");
     assert.equal(outFail2.hookSpecificOutput.updatedToolOutput, undefined);
     assert.match(outFail2.hookSpecificOutput.additionalContext, /Auto \/smart-debug/);
+  });
+
+  test("12. PostToolUse does NOT truncate unrecognized commands (cat, sed -n, Get-Content, grep, git show blob, node script.js)", () => {
+    const stateDir = path.join(tmpRoot, "v192-no-generic-state");
+    fs.mkdirSync(stateDir, { recursive: true });
+    const env = { ...process.env, CLAUDE_TURBO_STATE_DIR: stateDir };
+    const postScript = path.join(PLUGIN_ROOT, "hooks", "post-tool-monitor.mjs");
+
+    const long342Lines = Array.from({ length: 342 }, (_, i) => `line ${i + 1}: export const item_${i + 1} = "payload_${i + 1}";`).join("\n");
+    const cases = [
+      { tool_name: "Bash", command: "cat src/big.js" },
+      { tool_name: "Bash", command: "sed -n '1,342p' src/big.js" },
+      { tool_name: "PowerShell", command: "Get-Content src/big.js" },
+      { tool_name: "Bash", command: "grep export src/big.js" },
+      { tool_name: "Bash", command: "rg export src/" },
+      { tool_name: "Bash", command: "git show HEAD:src/big.js" },
+      { tool_name: "Bash", command: "node script.js" },
+    ];
+
+    for (const tc of cases) {
+      const r = spawnSync(process.execPath, [postScript], {
+        input: JSON.stringify({
+          hook_event_name: "PostToolUse",
+          session_id: "sess-no-generic",
+          tool_name: tc.tool_name,
+          tool_input: { command: tc.command },
+          tool_response: { stdout: long342Lines, stderr: "", interrupted: false, isImage: false },
+        }),
+        encoding: "utf8",
+        env,
+      });
+      assert.equal(r.status, 0);
+      if (r.stdout.trim()) {
+        const parsed = JSON.parse(r.stdout);
+        assert.equal(
+          parsed.hookSpecificOutput?.updatedToolOutput,
+          undefined,
+          `PostToolUse must NEVER truncate output of "${tc.command}"`
+        );
+      }
+    }
+  });
+
+  test("13. savePrivateCommandLog redacts secrets/env credentials and PostToolUse only saves logs when actually truncated", () => {
+    const stateDir = path.join(tmpRoot, "v192-log-redact-state");
+    fs.mkdirSync(stateDir, { recursive: true });
+    const prevEnv = process.env.CLAUDE_TURBO_STATE_DIR;
+    process.env.CLAUDE_TURBO_STATE_DIR = stateDir;
+
+    try {
+      const fakeAws = "AKIA" + "IOSFODNN7EXAMPLE";
+      const fakeGhp = "ghp_" + "a1b2c3d4e5f6g7h8i9j0k1l2m3n4o5p6q7r8";
+      const rawWithSecrets = [
+        "NORMAL_VAR=hello",
+        `AWS_ACCESS_KEY_ID=${fakeAws}`,
+        `GITHUB_TOKEN=${fakeGhp}`,
+        "API_KEY=my-raw-api-key-999",
+        "AUTH_TOKEN=my-auth-tok-888",
+        "CLIENT_SECRET=my-client-sec-777",
+        'DB_PASSWORD="superSecretPassword123!"',
+        "Authorization: Bearer eyJhbGciOiJIUzI1NiJ9.payload.sig",
+        "DATABASE_URL=https://admin:hunter2@db.internal:5432/app",
+        "-----BEGIN RSA PRIVATE KEY-----\nMIIEowIBAAKCAQEAtest\n-----END RSA PRIVATE KEY-----",
+      ].join("\n");
+
+      const savedPath = savePrivateCommandLog(rawWithSecrets);
+      const onDisk = fs.readFileSync(savedPath, "utf8");
+      assert.match(onDisk, /NORMAL_VAR=hello/);
+      assert.doesNotMatch(onDisk, new RegExp(fakeAws));
+      assert.doesNotMatch(onDisk, new RegExp(fakeGhp));
+      assert.doesNotMatch(onDisk, /my-raw-api-key-999/);
+      assert.doesNotMatch(onDisk, /my-auth-tok-888/);
+      assert.doesNotMatch(onDisk, /my-client-sec-777/);
+      assert.doesNotMatch(onDisk, /superSecretPassword123/);
+      assert.doesNotMatch(onDisk, /eyJhbGciOiJIUzI1NiJ9/);
+      assert.doesNotMatch(onDisk, /hunter2/);
+      assert.doesNotMatch(onDisk, /MIIEowIBAAKCAQEAtest/);
+      assert.match(onDisk, /API_KEY=\[REDACTED\]/);
+      assert.match(onDisk, /AUTH_TOKEN=\[REDACTED\]/);
+      assert.match(onDisk, /CLIENT_SECRET=\[REDACTED\]/);
+      assert.match(onDisk, /DB_PASSWORD=\[REDACTED\]/);
+    } finally {
+      if (prevEnv === undefined) delete process.env.CLAUDE_TURBO_STATE_DIR;
+      else process.env.CLAUDE_TURBO_STATE_DIR = prevEnv;
+    }
+
+    // Passing tests summarized cleanly WITHOUT truncation must NOT write any log file to disk
+    const noTruncState = path.join(tmpRoot, "v192-notrunc-state");
+    fs.mkdirSync(noTruncState, { recursive: true });
+    const postScript = path.join(PLUGIN_ROOT, "hooks", "post-tool-monitor.mjs");
+    const passingTests = [
+      ...Array.from({ length: 120 }, (_, i) => `✓ test case #${i + 1} passed`),
+      "Tests 120 passed (120)",
+    ].join("\n");
+    const rNoTrunc = spawnSync(process.execPath, [postScript], {
+      input: JSON.stringify({
+        hook_event_name: "PostToolUse",
+        session_id: "sess-notrunc",
+        tool_name: "Bash",
+        tool_input: { command: "npm test" },
+        tool_response: { stdout: passingTests, stderr: "", interrupted: false, isImage: false },
+      }),
+      encoding: "utf8",
+      env: { ...process.env, CLAUDE_TURBO_STATE_DIR: noTruncState },
+    });
+    assert.equal(rNoTrunc.status, 0);
+    const parsedNoTrunc = JSON.parse(rNoTrunc.stdout);
+    assert.match(parsedNoTrunc.hookSpecificOutput.updatedToolOutput.stdout, /120 passed/);
+    const logsDirNoTrunc = path.join(noTruncState, "logs");
+    const savedLogsNoTrunc = fs.existsSync(logsDirNoTrunc) ? fs.readdirSync(logsDirNoTrunc) : [];
+    assert.equal(savedLogsNoTrunc.length, 0, "must NOT save a log file when output was not truncated");
+
+    // Truncated git diff (>150 lines) MUST save a secret-redacted log file
+    const truncState = path.join(tmpRoot, "v192-trunc-state");
+    fs.mkdirSync(truncState, { recursive: true });
+    const hugeDiff = [
+      "diff --git a/src/a.js b/src/a.js",
+      "+const DB_PASSWORD=leakedPass999;",
+      ...Array.from({ length: 220 }, (_, i) => `+export const v_${i} = ${i};`),
+    ].join("\n");
+    const rTrunc = spawnSync(process.execPath, [postScript], {
+      input: JSON.stringify({
+        hook_event_name: "PostToolUse",
+        session_id: "sess-trunc",
+        tool_name: "Bash",
+        tool_input: { command: "git diff" },
+        tool_response: { stdout: hugeDiff, stderr: "", interrupted: false, isImage: false },
+      }),
+      encoding: "utf8",
+      env: { ...process.env, CLAUDE_TURBO_STATE_DIR: truncState },
+    });
+    const outTrunc = JSON.parse(rTrunc.stdout);
+    assert.match(outTrunc.hookSpecificOutput.updatedToolOutput.stdout, /\[full output saved: cmd-/);
+    const logsDirTrunc = path.join(truncState, "logs");
+    const truncFiles = fs.readdirSync(logsDirTrunc);
+    assert.equal(truncFiles.length, 1);
+    const savedTruncLog = fs.readFileSync(path.join(logsDirTrunc, truncFiles[0]), "utf8");
+    assert.doesNotMatch(savedTruncLog, /leakedPass999/);
+    assert.match(savedTruncLog, /DB_PASSWORD=\[REDACTED\]/);
+  });
+
+  test("14. Secret-guard eliminates jq/sed/grep expression false positives and ignores non-shell heredoc bodies (still catches bash <<E)", () => {
+    const stateDir = path.join(tmpRoot, "v192-fp-state");
+    const env = { ...process.env, CLAUDE_TURBO_STATE_DIR: stateDir };
+    const guardScript = path.join(PLUGIN_ROOT, "hooks", "pre-tool-guard.mjs");
+
+    // Must NOT ask or deny
+    const mustPass = [
+      "jq .data.key x.json",
+      "jq '.api.key' x.json",
+      "jq -c '.api.key' x.json",
+      "grep '.key' app.js",
+      "sed -n 's/.key/x/p' app.js",
+      "awk '/.key/{print}' app.js",
+      "cat > notes.md <<'E'\n# Dangerous examples\nrm -rf /\ncat .env\nE",
+      "tee README.md <<EOF\nNever run rm -rf ~ in production.\nEOF",
+    ];
+    for (const cmd of mustPass) {
+      const r = spawnSync(process.execPath, [guardScript], {
+        input: JSON.stringify({ tool_name: "Bash", tool_input: { command: cmd }, cwd: tmpRoot }),
+        encoding: "utf8",
+        env,
+      });
+      assert.equal(r.stdout.trim(), "", `must NOT false-positive on: ${cmd}`);
+    }
+
+    // Must STILL catch real sensitive files passed to jq/grep/sed AND heredocs fed to a shell
+    const mustCatch = [
+      { command: "jq .data.key .env", expected: "ask" },
+      { command: "jq -c '.x' .env", expected: "ask" },
+      { command: "grep -f .env app.js", expected: "ask" },
+      { command: "sed -n '1,5p' .env", expected: "ask" },
+      { command: "bash <<E\nrm -rf /\nE", expected: "deny" },
+      { command: "sh <<'EOF'\ncat .env\nEOF", expected: "ask" },
+      { command: "cat <<E | bash\nrm -rf /\nE", expected: "deny" },
+    ];
+    for (const tc of mustCatch) {
+      const r = spawnSync(process.execPath, [guardScript], {
+        input: JSON.stringify({ tool_name: "Bash", tool_input: { command: tc.command }, cwd: tmpRoot }),
+        encoding: "utf8",
+        env,
+      });
+      assert.ok(r.stdout.trim(), `expected ${tc.expected} for: ${tc.command}`);
+      assert.equal(JSON.parse(r.stdout).hookSpecificOutput.permissionDecision, tc.expected);
+    }
+  });
+
+  test("15. Secret & safety guard catches (rm -rf ~), echo $(cat .env), find ~ -delete, cat .en*, and git push origin +main", () => {
+    const stateDir = path.join(tmpRoot, "v192-misses-state");
+    const env = { ...process.env, CLAUDE_TURBO_STATE_DIR: stateDir };
+    const guardScript = path.join(PLUGIN_ROOT, "hooks", "pre-tool-guard.mjs");
+
+    const mustCatch = [
+      { command: "(rm -rf ~)", expected: "deny" },
+      { command: "(cd tmp && rm -rf /)", expected: "deny" },
+      { command: "echo $(cat .env)", expected: "ask" },
+      { command: "echo `cat .env`", expected: "ask" },
+      { command: "find ~ -delete", expected: "deny" },
+      { command: "find ~/Documents -name '*.pdf' -delete", expected: "ask" },
+      { command: "cat .en*", expected: "ask" },
+      { command: "cat .env*", expected: "ask" },
+      { command: "git push origin +main", expected: "ask" },
+      { command: "git push origin +HEAD:main", expected: "ask" },
+    ];
+    for (const tc of mustCatch) {
+      const r = spawnSync(process.execPath, [guardScript], {
+        input: JSON.stringify({ tool_name: "Bash", tool_input: { command: tc.command }, cwd: tmpRoot }),
+        encoding: "utf8",
+        env,
+      });
+      assert.ok(r.stdout.trim(), `expected ${tc.expected} for: ${tc.command}`);
+      assert.equal(
+        JSON.parse(r.stdout).hookSpecificOutput.permissionDecision,
+        tc.expected,
+        `"${tc.command}" must return ${tc.expected}`
+      );
+    }
+
+    // Zero false positives on safe siblings
+    for (const safe of ["echo '$(cat .env)'", "find ./dist -name '*.tmp' -delete", "cat *.js", "cat .eslintrc*", "git push origin main"]) {
+      const r = spawnSync(process.execPath, [guardScript], {
+        input: JSON.stringify({ tool_name: "Bash", tool_input: { command: safe }, cwd: tmpRoot }),
+        encoding: "utf8",
+        env,
+      });
+      assert.equal(r.stdout.trim(), "", `safe command must pass untouched: ${safe}`);
+    }
   });
 });

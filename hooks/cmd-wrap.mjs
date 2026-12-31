@@ -3,34 +3,10 @@
 // preserves exact exit code, and saves the full raw log to temp if truncated.
 
 import { spawnSync } from "node:child_process";
-import fs from "node:fs";
 import path from "node:path";
 import { compressOutput } from "../lib/cmd-compress.mjs";
-import { getStateDir, loadConfig, recordMetric } from "../lib/config.mjs";
-
-function savePrivateCommandLog(content) {
-  const logsDir = path.join(getStateDir(), "logs");
-  fs.mkdirSync(logsDir, { recursive: true });
-  const logFile = path.join(logsDir, `cmd-${Date.now()}-${process.pid}.log`);
-  fs.writeFileSync(logFile, content, { encoding: "utf8", mode: 0o600 });
-  // Keep only the 10 most recent command logs so disk never fills up
-  try {
-    const entries = fs
-      .readdirSync(logsDir)
-      .filter((n) => n.startsWith("cmd-") && n.endsWith(".log"))
-      .map((n) => {
-        const full = path.join(logsDir, n);
-        return { full, mtime: fs.statSync(full).mtimeMs };
-      })
-      .sort((a, b) => b.mtime - a.mtime);
-    for (const old of entries.slice(10)) {
-      fs.unlinkSync(old.full);
-    }
-  } catch {
-    // ignore prune errors
-  }
-  return logFile;
-}
+import { loadConfig, recordMetric } from "../lib/config.mjs";
+import { savePrivateCommandLog } from "../lib/log-search.mjs";
 
 function quoteForShell(arg) {
   if (/^[A-Za-z0-9_./:=,@+-]+$/.test(arg)) return arg;
@@ -115,13 +91,11 @@ function main() {
 
   let finalOut = compressed.text;
 
-  if ((compressed.truncated || compressed.savedTokensEst >= 150) && saveFullLog) {
+  if (compressed.truncated && saveFullLog) {
     try {
       const logFile = savePrivateCommandLog(combined);
-      if (compressed.truncated) {
-        const logName = path.basename(logFile);
-        finalOut += `\n[full output saved: ${logName} — use code-lens query_log(log_file="${logName}", mode="errors" or query="...") instead of reading raw log]`;
-      }
+      const logName = path.basename(logFile);
+      finalOut += `\n[full output saved: ${logName} — use code-lens query_log(log_file="${logName}", mode="errors" or query="...") instead of reading raw log]`;
     } catch {
       // ignore log failures
     }
