@@ -2,6 +2,16 @@
 
 All notable changes to **claude-turbo** are documented in this file.
 
+## [1.9.4] — 2026-12-30
+
+### Fixed
+- **Empty Pattern Arguments in Expression Commands (`lib/secret-guard.mjs`)**: `extractCandidateFileArgs()` now preserves empty quoted tokens (`""` / `''`) as positional arguments so `grep '' .env` and `grep -c "" .env` properly treat the empty string as the pattern and ask confirmation on `.env`.
+- **Expanded `redactSecrets()` Coverage (`lib/secret-guard.mjs`)**: Now also redacts secret URL query parameters (`?token=x`, `&api_key=x`), space-separated CLI secret flags (`--password x`, `--token "..."`), and JSON values containing escaped quotes (`"ab\"cd"`).
+- **Avoided Over-Redacting Error Messages (`lib/secret-guard.mjs`)**: Skips exception names ending in `Error` (`KeyError: 'name'`) and parser diagnostics (`Unexpected token: }`) while keeping real secret redaction intact.
+- **Full Semantic Version Badge in Web UI (`ui/index.html`)**: Header pill (`#verPill`) and page title now display and dynamically sync the full patch version (`v1.9.4`).
+
+---
+
 ## [1.9.3] — 2026-12-30
 
 ### Fixed

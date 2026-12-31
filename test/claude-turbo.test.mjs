@@ -797,7 +797,7 @@ describe("usage-scanner & Web Dashboard UI server", () => {
       assert.match(htmlRes.headers.get("content-security-policy") || "", /frame-ancestors 'self' http:\/\/127\.0\.0\.1:\*/);
       const html = await htmlRes.text();
       assert.match(html, /What You Have Left Right Now/);
-      assert.match(html, /id="verPill">v1\.9\.3</);
+      assert.match(html, /id="verPill">v1\.9\.4</);
 
       // Verify ensureDashboardRunning detects already-live server cleanly
       const ensured = await ensureDashboardRunning({ port, noSpawn: true });
@@ -807,7 +807,7 @@ describe("usage-scanner & Web Dashboard UI server", () => {
       const snapRes = await fetch(`${url}/api/snapshot`);
       const snap = await snapRes.json();
       assert.equal(snap.hasRealData, true);
-      assert.equal(snap.version, "1.9.3");
+      assert.equal(snap.version, "1.9.4");
       assert.equal(snap.mode, "balanced");
       assert.ok(snap.promptCache && typeof snap.promptCache.status === "string");
       assert.ok(snap.plainSummary && typeof snap.plainSummary.text === "string");
@@ -855,12 +855,12 @@ describe("usage-scanner & Web Dashboard UI server", () => {
       // Verify /api/doctor & /api/audit endpoints
       const docRes = await fetch(`${url}/api/doctor`);
       const doc = await docRes.json();
-      assert.equal(doc.version, "1.9.3");
+      assert.equal(doc.version, "1.9.4");
       assert.ok(Array.isArray(doc.checks) && doc.checks.length >= 6);
 
       const auditRes = await fetch(`${url}/api/audit?demo=1`);
       const auditBody = await auditRes.json();
-      assert.equal(auditBody.version, "1.9.3");
+      assert.equal(auditBody.version, "1.9.4");
       assert.ok(auditBody.baselineTokens > 0);
       assert.ok(Array.isArray(auditBody.recommendations) && auditBody.recommendations.length > 0);
 
@@ -1203,7 +1203,7 @@ describe("v1.6.0 features: Bloat Auditor, Prompt-Cache TTL, Saved-Log Query, Ext
     );
 
     const rep = runBloatAudit({ claudeDir: fakeClaude, homeDir: fakeHome, projectDir: projDir, includeDesktop: false });
-    assert.equal(rep.version, "1.9.3");
+    assert.equal(rep.version, "1.9.4");
     assert.ok(rep.baselineTokens > 1500, "should sum bloated CLAUDE.md + MCP servers + skills + agents");
     const lens = rep.mcpServers.find((m) => m.name === "code-lens");
     const jira = rep.mcpServers.find((m) => m.name === "dormant-jira");
@@ -2588,5 +2588,47 @@ describe("v1.9.0 security, accuracy, concurrency & installer regression suite", 
     const logBody = fs.readFileSync(path.join(logsDir, logFiles[0]), "utf8");
     assert.match(logBody, /dist\/chunk-0\.js/, "saved log must preserve the omitted earlier lines");
     assert.doesNotMatch(logBody, /buildSecretValue/, "saved log must redact secrets");
+  });
+
+  test("20. Empty grep patterns ask on .env, redactSecrets covers URL params / --password / escaped JSON quotes without over-redacting errors", () => {
+    const stateDir = path.join(tmpRoot, "v194-edge-state");
+    const env = { ...process.env, CLAUDE_TURBO_STATE_DIR: stateDir };
+    const guardScript = path.join(PLUGIN_ROOT, "hooks", "pre-tool-guard.mjs");
+
+    // 1. Empty pattern arguments must count as the pattern so `.env` is caught
+    for (const cmd of ["grep '' .env", 'grep -c "" .env', "grep -v '' .env"]) {
+      const r = spawnSync(process.execPath, [guardScript], {
+        input: JSON.stringify({ tool_name: "Bash", tool_input: { command: cmd }, cwd: tmpRoot }),
+        encoding: "utf8",
+        env,
+      });
+      assert.ok(r.stdout.trim(), `expected ask for: ${cmd}`);
+      assert.equal(JSON.parse(r.stdout).hookSpecificOutput.permissionDecision, "ask", `must ask on: ${cmd}`);
+    }
+
+    // 2. redactSecrets covers ?token=x, &api_key=x, --password x, and escaped quotes inside JSON values
+    const raw = [
+      "GET https://api.example.com/v1/items?token=tok_abc123&api_key=key_xyz789&page=2",
+      "mysql -u root --password mySpacePass --host 127.0.0.1",
+      'cli --token "escaped\\"tailSecret" --verbose',
+      '{"password": "ab\\"cdSecretTail", "ok": true}',
+      "KeyError: 'name'",
+      "SyntaxError: Unexpected token: }",
+      "Unexpected token: }",
+    ].join("\n");
+
+    const red = redactSecrets(raw);
+    for (const leak of ["tok_abc123", "key_xyz789", "mySpacePass", "tailSecret", "cdSecretTail"]) {
+      assert.doesNotMatch(red, new RegExp(leak), `must redact: ${leak}`);
+    }
+    assert.match(red, /\?token=\[REDACTED\]&api_key=\[REDACTED\]&page=2/);
+    assert.match(red, /--password \[REDACTED\] --host 127\.0\.0\.1/);
+    assert.match(red, /--token "\[REDACTED\]" --verbose/);
+    assert.match(red, /"password": "\[REDACTED\]", "ok": true/);
+
+    // 3. Must NOT over-redact error names or parser diagnostics
+    assert.match(red, /KeyError: 'name'/);
+    assert.match(red, /SyntaxError: Unexpected token: \}/);
+    assert.match(red, /^Unexpected token: \}$/m);
   });
 });
