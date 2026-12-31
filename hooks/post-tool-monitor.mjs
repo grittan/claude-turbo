@@ -119,8 +119,8 @@ function maybeCompressShellOutput(payload, toolInput, isFailureEvent, failed, cf
   let finalOut = compressed.text;
   let savedLogName = null;
 
-  // Only persist a (secret-redacted) log to disk when output was actually truncated
-  if (compressed.truncated && saveFullLog) {
+  // Only persist a (secret-redacted) log to disk when output was truncated OR lines were omitted by a compressor
+  if ((compressed.truncated || compressed.omitted) && saveFullLog) {
     try {
       const logFile = savePrivateCommandLog(rawText);
       savedLogName = path.basename(logFile);

@@ -91,7 +91,7 @@ function main() {
 
   let finalOut = compressed.text;
 
-  if (compressed.truncated && saveFullLog) {
+  if ((compressed.truncated || compressed.omitted) && saveFullLog) {
     try {
       const logFile = savePrivateCommandLog(combined);
       const logName = path.basename(logFile);

@@ -2,6 +2,21 @@
 
 All notable changes to **claude-turbo** are documented in this file.
 
+## [1.9.3] — 2026-12-30
+
+### Fixed
+- **Eliminated Extension-Only Glob False Positives (`lib/secret-guard.mjs`)**:
+  - `matchesSensitiveGlobBasename()` now checks the non-extension stem literal count so generic extension globs like `*.json`, `*.yml`, and `*.yaml` (`cat *.json`, `jq . *.json`, `cp *.json dist/`, `cat config/*.yaml`, `Grep` with `glob: "*.json"`) never falsely prompt, while name-targeting secret globs (`.en*`, `.env*`, `secret*.json`, `id_rsa*`) and key extensions (`*.pem`, `*.key`) still prompt.
+- **Per-Command Value-Flag Parsing (`lib/secret-guard.mjs`)**:
+  - Replaced the shared short-flag regex with explicit per-command value-flag maps (`awk -v` takes a value, `grep -v` / `egrep -v` do not; `rg -t` takes a value, `grep -t` does not), catching `grep -v '^#' .env` and `egrep -v x .env` reliably.
+- **Expanded & Linear-Time `O(N)` Secret Redaction (`lib/secret-guard.mjs`)**:
+  - `redactSecrets()` now redacts quoted JSON keys (`"password": "hunter2"`), non-HTTP URL credentials (`postgres://`, `mysql://`, `mongodb://`, `redis://`, `amqp://`, including empty-user `redis://:pass@host`), and unquoted values containing spaces (`PASSWORD=two words`).
+  - Bounded keyword prefix/suffix quantifiers and anchored token starts eliminate quadratic regex backtracking — scanning 1 MB on a single line completes in well under 500 ms.
+- **Preserve Dropped Lines via `omitted` Flag (`lib/cmd-compress.mjs`, `hooks/post-tool-monitor.mjs`, `hooks/cmd-wrap.mjs`)**:
+  - `compressOutput()` now returns a dedicated `omitted: boolean` flag whenever a specialized compressor drops info lines, extra warnings, commits, list entries, or summarized JSON fields even when `truncated` is `false`, ensuring a secret-redacted log is saved and linked via `query_log`.
+
+---
+
 ## [1.9.2] — 2026-12-30
 
 ### Fixed

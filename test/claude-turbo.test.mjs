@@ -14,6 +14,7 @@ import { loadGitignoreMatcher, isNoisyFile } from "../lib/ignore.mjs";
 import { isPrivateOrLocalHostname, probeLocalLlm, runLocalOffload, validateLocalLlmEndpoint } from "../lib/local-llm.mjs";
 import { generateLanFirewallBat, generateUnixWorkerSh, generateWindowsWorkerBat, getCopyableOneLiner, getLanHostInfo, sanitizeOllamaModel } from "../lib/ollama-setup.mjs";
 import { listSavedLogs, querySavedLog, savePrivateCommandLog, summarizeLogErrors } from "../lib/log-search.mjs";
+import { redactSecrets } from "../lib/secret-guard.mjs";
 import { addProjectNote, formatProjectMemoryLine, readProjectMemory, recordEditedFile, recordVerifiedCommand } from "../lib/project-memory.mjs";
 import { optimizePrompt } from "../lib/prompt-optimizer.mjs";
 import { buildDashboardSnapshot, clearTranscriptCache, computePromptCacheTelemetry, findActiveFiveHourBlock, readDesktopPlanUsage, scanClaudeTranscripts } from "../lib/usage-scanner.mjs";
@@ -805,7 +806,7 @@ describe("usage-scanner & Web Dashboard UI server", () => {
       const snapRes = await fetch(`${url}/api/snapshot`);
       const snap = await snapRes.json();
       assert.equal(snap.hasRealData, true);
-      assert.equal(snap.version, "1.9.2");
+      assert.equal(snap.version, "1.9.3");
       assert.equal(snap.mode, "balanced");
       assert.ok(snap.promptCache && typeof snap.promptCache.status === "string");
       assert.ok(snap.plainSummary && typeof snap.plainSummary.text === "string");
@@ -853,12 +854,12 @@ describe("usage-scanner & Web Dashboard UI server", () => {
       // Verify /api/doctor & /api/audit endpoints
       const docRes = await fetch(`${url}/api/doctor`);
       const doc = await docRes.json();
-      assert.equal(doc.version, "1.9.2");
+      assert.equal(doc.version, "1.9.3");
       assert.ok(Array.isArray(doc.checks) && doc.checks.length >= 6);
 
       const auditRes = await fetch(`${url}/api/audit?demo=1`);
       const auditBody = await auditRes.json();
-      assert.equal(auditBody.version, "1.9.2");
+      assert.equal(auditBody.version, "1.9.3");
       assert.ok(auditBody.baselineTokens > 0);
       assert.ok(Array.isArray(auditBody.recommendations) && auditBody.recommendations.length > 0);
 
@@ -1201,7 +1202,7 @@ describe("v1.6.0 features: Bloat Auditor, Prompt-Cache TTL, Saved-Log Query, Ext
     );
 
     const rep = runBloatAudit({ claudeDir: fakeClaude, homeDir: fakeHome, projectDir: projDir, includeDesktop: false });
-    assert.equal(rep.version, "1.9.2");
+    assert.equal(rep.version, "1.9.3");
     assert.ok(rep.baselineTokens > 1500, "should sum bloated CLAUDE.md + MCP servers + skills + agents");
     const lens = rep.mcpServers.find((m) => m.name === "code-lens");
     const jira = rep.mcpServers.find((m) => m.name === "dormant-jira");
@@ -2287,7 +2288,7 @@ describe("v1.9.0 security, accuracy, concurrency & installer regression suite", 
       assert.match(onDisk, /API_KEY=\[REDACTED\]/);
       assert.match(onDisk, /AUTH_TOKEN=\[REDACTED\]/);
       assert.match(onDisk, /CLIENT_SECRET=\[REDACTED\]/);
-      assert.match(onDisk, /DB_PASSWORD=\[REDACTED\]/);
+      assert.match(onDisk, /DB_PASSWORD="\[REDACTED\]"/);
     } finally {
       if (prevEnv === undefined) delete process.env.CLAUDE_TURBO_STATE_DIR;
       else process.env.CLAUDE_TURBO_STATE_DIR = prevEnv;
@@ -2434,5 +2435,157 @@ describe("v1.9.0 security, accuracy, concurrency & installer regression suite", 
       });
       assert.equal(r.stdout.trim(), "", `safe command must pass untouched: ${safe}`);
     }
+  });
+
+  test("16. Extension-only globs (*.json, *.yml, *.yaml) never prompt while name-targeting secret globs still ask", () => {
+    const stateDir = path.join(tmpRoot, "v193-glob-state");
+    const env = { ...process.env, CLAUDE_TURBO_STATE_DIR: stateDir };
+    const guardScript = path.join(PLUGIN_ROOT, "hooks", "pre-tool-guard.mjs");
+
+    // Must NOT ask
+    const mustPassBash = [
+      "cat *.json",
+      "jq . *.json",
+      "cp *.json dist/",
+      "cat config/*.yaml",
+      "cat config/*.yml",
+    ];
+    for (const cmd of mustPassBash) {
+      const r = spawnSync(process.execPath, [guardScript], {
+        input: JSON.stringify({ tool_name: "Bash", tool_input: { command: cmd }, cwd: tmpRoot }),
+        encoding: "utf8",
+        env,
+      });
+      assert.equal(r.stdout.trim(), "", `extension-only glob must NOT ask: ${cmd}`);
+    }
+
+    // Grep with glob "*.json" must NOT ask (only caps head_limit cleanly without permissionDecision: "ask")
+    const rGrepJson = spawnSync(process.execPath, [guardScript], {
+      input: JSON.stringify({ tool_name: "Grep", tool_input: { pattern: "version", glob: "*.json", head_limit: 20 }, cwd: tmpRoot }),
+      encoding: "utf8",
+      env,
+    });
+    assert.equal(rGrepJson.stdout.trim(), "", 'Grep with glob "*.json" must NOT ask');
+
+    // Name-targeting secret globs & key extensions MUST still ask
+    for (const cmd of ["cat .en*", "cat .env*", "cat secret*.json", "cat id_rsa*", "cat *.pem", "cat *.key"]) {
+      const r = spawnSync(process.execPath, [guardScript], {
+        input: JSON.stringify({ tool_name: "Bash", tool_input: { command: cmd }, cwd: tmpRoot }),
+        encoding: "utf8",
+        env,
+      });
+      assert.equal(JSON.parse(r.stdout).hookSpecificOutput.permissionDecision, "ask", `must ask on: ${cmd}`);
+    }
+  });
+
+  test("17. Per-command value flags catch grep -v / egrep -v / grep -t on .env while keeping awk -v & rg -t accurate", () => {
+    const stateDir = path.join(tmpRoot, "v193-flags-state");
+    const env = { ...process.env, CLAUDE_TURBO_STATE_DIR: stateDir };
+    const guardScript = path.join(PLUGIN_ROOT, "hooks", "pre-tool-guard.mjs");
+
+    const mustAsk = [
+      "grep -v '^#' .env",
+      "egrep -v x .env",
+      "grep -t foo .env",
+      "rg -t js foo .env",
+      "awk -v k=1 '{print}' .env",
+    ];
+    for (const cmd of mustAsk) {
+      const r = spawnSync(process.execPath, [guardScript], {
+        input: JSON.stringify({ tool_name: "Bash", tool_input: { command: cmd }, cwd: tmpRoot }),
+        encoding: "utf8",
+        env,
+      });
+      assert.ok(r.stdout.trim(), `expected ask for: ${cmd}`);
+      assert.equal(JSON.parse(r.stdout).hookSpecificOutput.permissionDecision, "ask", `must ask on: ${cmd}`);
+    }
+
+    // Safe sibling commands using awk -v & rg -t must NOT false-positive
+    for (const safe of ["rg -t js '.key' app.js", "awk -v k=1 '/.key/{print}' app.js", "grep -v '^#' app.js"]) {
+      const r = spawnSync(process.execPath, [guardScript], {
+        input: JSON.stringify({ tool_name: "Bash", tool_input: { command: safe }, cwd: tmpRoot }),
+        encoding: "utf8",
+        env,
+      });
+      assert.equal(r.stdout.trim(), "", `safe command must pass untouched: ${safe}`);
+    }
+  });
+
+  test("18. redactSecrets covers quoted JSON keys, non-HTTP DB/broker URLs, spaces in values, and runs 1MB single line in <500ms", () => {
+    const sample = [
+      '{"user": "alice", "password": "hunter2", "api_key": "k_live_999"}',
+      "POSTGRES=postgres://admin:pgPass123@db.local:5432/prod",
+      "MYSQL=mysql://root:myPass456@127.0.0.1/app",
+      "MONGO=mongodb+srv://svc:m0ngoSecret@cluster.local/db",
+      "REDIS=redis://:redisSecret@cache.local:6379/0",
+      "AMQP=amqp://guest:rabbitPass@mq.local:5672/",
+      "PASSWORD=two words with spaces",
+      "SECRET=alpha beta gamma",
+    ].join("\n");
+
+    const red = redactSecrets(sample);
+    for (const leak of ["hunter2", "k_live_999", "pgPass123", "myPass456", "m0ngoSecret", "redisSecret", "rabbitPass", "two words", "alpha beta gamma"]) {
+      assert.doesNotMatch(red, new RegExp(leak.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")), `must redact: ${leak}`);
+    }
+    assert.match(red, /"password": "\[REDACTED\]"/);
+    assert.match(red, /"user": "alice"/);
+    assert.match(red, /postgres:\/\/admin:\[REDACTED\]@db\.local/);
+    assert.match(red, /mysql:\/\/root:\[REDACTED\]@127\.0\.0\.1/);
+    assert.match(red, /mongodb\+srv:\/\/svc:\[REDACTED\]@cluster\.local/);
+    assert.match(red, /redis:\/\/:\[REDACTED\]@cache\.local/);
+    assert.match(red, /amqp:\/\/guest:\[REDACTED\]@mq\.local/);
+    assert.match(red, /PASSWORD=\[REDACTED\]/);
+
+    // Performance regression guard: 1 MB single line of "a-" repeated must finish in < 500 ms (no quadratic backtracking!)
+    const oneMbHyphens = "a-".repeat(524_288);
+    const t0 = performance.now();
+    const out1 = redactSecrets(oneMbHyphens);
+    const elapsed1 = performance.now() - t0;
+    assert.equal(out1.length, oneMbHyphens.length);
+    assert.ok(elapsed1 < 500, `redactSecrets on 1MB hyphenated line took ${elapsed1.toFixed(1)}ms (must be <500ms)`);
+
+    const oneMbSpaces = "a ".repeat(524_288);
+    const t1 = performance.now();
+    redactSecrets(oneMbSpaces);
+    const elapsed2 = performance.now() - t1;
+    assert.ok(elapsed2 < 500, `redactSecrets on 1MB spaced line took ${elapsed2.toFixed(1)}ms (must be <500ms)`);
+  });
+
+  test("19. compressOutput sets omitted=true when a compressor drops lines even if truncated=false, and PostToolUse saves a redacted log", () => {
+    const buildWithOmittedInfo = [
+      "warning: deprecated helper in src/old.ts:9",
+      ...Array.from({ length: 40 }, (_, i) => `dist/chunk-${i}.js   10.2 kB`),
+      "DB_PASSWORD=buildSecretValue",
+      "built in 1.84s",
+    ].join("\n");
+
+    const comp = compressOutput(buildWithOmittedInfo, { kind: "build", exitCode: 0, maxChars: 8000, maxLines: 150 });
+    assert.equal(comp.truncated, false, "compressed build fits within budget so truncated=false");
+    assert.equal(comp.omitted, true, "omitted must be true because earlier info lines were dropped by build compressor");
+
+    // End-to-end PostToolUse must save the redacted log when omitted=true (even though truncated=false)
+    const stateDir = path.join(tmpRoot, "v193-omitted-state");
+    fs.mkdirSync(stateDir, { recursive: true });
+    const postScript = path.join(PLUGIN_ROOT, "hooks", "post-tool-monitor.mjs");
+    const r = spawnSync(process.execPath, [postScript], {
+      input: JSON.stringify({
+        hook_event_name: "PostToolUse",
+        session_id: "sess-omitted",
+        tool_name: "Bash",
+        tool_input: { command: "npm run build" },
+        tool_response: { stdout: buildWithOmittedInfo, stderr: "", interrupted: false, isImage: false },
+      }),
+      encoding: "utf8",
+      env: { ...process.env, CLAUDE_TURBO_STATE_DIR: stateDir },
+    });
+    assert.equal(r.status, 0);
+    const out = JSON.parse(r.stdout);
+    assert.match(out.hookSpecificOutput.updatedToolOutput.stdout, /\[full output saved: cmd-/);
+    const logsDir = path.join(stateDir, "logs");
+    const logFiles = fs.readdirSync(logsDir);
+    assert.equal(logFiles.length, 1, "must persist redacted log when omitted=true");
+    const logBody = fs.readFileSync(path.join(logsDir, logFiles[0]), "utf8");
+    assert.match(logBody, /dist\/chunk-0\.js/, "saved log must preserve the omitted earlier lines");
+    assert.doesNotMatch(logBody, /buildSecretValue/, "saved log must redact secrets");
   });
 });
