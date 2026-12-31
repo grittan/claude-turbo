@@ -1,6 +1,6 @@
 {
   "name": "claude-turbo",
-  "version": "1.8.1",
+  "version": "1.8.2",
   "description": "Zero-dependency Claude Code optimizer: local AST/symbol MCP server, smart Read/Bash token-compression hooks, Haiku/Sonnet subagents, progressive skills, and telemetry.",
   "type": "module",
   "engines": {

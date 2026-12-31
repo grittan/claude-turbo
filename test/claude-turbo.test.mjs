@@ -745,6 +745,26 @@ describe("usage-scanner & Web Dashboard UI server", () => {
     assert.equal(deskLive.resetsAtMs, tReset + 5 * HOUR);
     assert.ok(deskLive.pctPerHour > 15 && deskLive.pctPerHour < 25);
 
+    // Verify 7-day weekly quota stays valid overnight (18h after last sample) & detects exact weekly reset (71% -> 0%)
+    const fakeOvernightUsage = path.join(tmpRoot, "plan-usage-overnight.json");
+    const sdResetTs = baseMs - 48 * HOUR;
+    fs.writeFileSync(
+      fakeOvernightUsage,
+      JSON.stringify({
+        version: 2,
+        samples: [
+          { t: sdResetTs - HOUR, u: { fh: 70, sd: 71 } },
+          { t: sdResetTs, u: { fh: 71, sd: 0 } },
+          { t: baseMs - 18 * HOUR, u: { fh: 25, sd: 26 } },
+        ],
+      })
+    );
+    const deskOvernight = readDesktopPlanUsage(baseMs, fakeOvernightUsage);
+    assert.equal(deskOvernight.fiveHourUsedPct, null, "stale >6h 5-hour sample must not be treated as live");
+    assert.equal(deskOvernight.sevenDayUsedPct, 26, "7-day official weekly % must stay valid across overnight >6h gaps");
+    assert.equal(deskOvernight.sevenDayWindowStartMs, sdResetTs, "must detect exact weekly reset timestamp (71% -> 0%)");
+    assert.equal(deskOvernight.sevenDayResetsAtMs, sdResetTs + 7 * 24 * HOUR);
+
     // Verify subagent sidechain turns do NOT overwrite parent session's active context window
     const subDir = path.join(projDir, "subagents");
     fs.mkdirSync(subDir, { recursive: true });
@@ -786,7 +806,7 @@ describe("usage-scanner & Web Dashboard UI server", () => {
       const snapRes = await fetch(`${url}/api/snapshot`);
       const snap = await snapRes.json();
       assert.equal(snap.hasRealData, true);
-      assert.equal(snap.version, "1.8.1");
+      assert.equal(snap.version, "1.8.2");
       assert.equal(snap.mode, "balanced");
       assert.ok(snap.promptCache && typeof snap.promptCache.status === "string");
       assert.ok(snap.plainSummary && typeof snap.plainSummary.text === "string");
@@ -834,12 +854,12 @@ describe("usage-scanner & Web Dashboard UI server", () => {
       // Verify /api/doctor & /api/audit endpoints
       const docRes = await fetch(`${url}/api/doctor`);
       const doc = await docRes.json();
-      assert.equal(doc.version, "1.8.1");
+      assert.equal(doc.version, "1.8.2");
       assert.ok(Array.isArray(doc.checks) && doc.checks.length >= 6);
 
       const auditRes = await fetch(`${url}/api/audit?demo=1`);
       const auditBody = await auditRes.json();
-      assert.equal(auditBody.version, "1.8.1");
+      assert.equal(auditBody.version, "1.8.2");
       assert.ok(auditBody.baselineTokens > 0);
       assert.ok(Array.isArray(auditBody.recommendations) && auditBody.recommendations.length > 0);
 
@@ -1182,7 +1202,7 @@ describe("v1.6.0 features: Bloat Auditor, Prompt-Cache TTL, Saved-Log Query, Ext
     );
 
     const rep = runBloatAudit({ claudeDir: fakeClaude, homeDir: fakeHome, projectDir: projDir, includeDesktop: false });
-    assert.equal(rep.version, "1.8.1");
+    assert.equal(rep.version, "1.8.2");
     assert.ok(rep.baselineTokens > 1500, "should sum bloated CLAUDE.md + MCP servers + skills + agents");
     const lens = rep.mcpServers.find((m) => m.name === "code-lens");
     const jira = rep.mcpServers.find((m) => m.name === "dormant-jira");
@@ -1476,6 +1496,16 @@ describe("v1.6.0 features: Bloat Auditor, Prompt-Cache TTL, Saved-Log Query, Ext
       });
       assert.equal(blockedPrompt.ok, false, "must block hardcoded API keys even inside summarize_files prompt");
       assert.match(blockedPrompt.text, /secret guard/i);
+
+      // Missing file(s) must return clean error without calling LLM or recording bogus saved tokens
+      const missingRes = await runLocalOffload({
+        task: "summarize_files",
+        files: [path.join(tmpRoot, "does-not-exist-anywhere.js")],
+        prompt: "summarize",
+        cfgOverride: { enabled: true, endpoint: `http://127.0.0.1:${ollamaPort}`, model: "qwen2.5-coder:14b" },
+      });
+      assert.equal(missingRes.ok, false);
+      assert.match(missingRes.text, /not found/i);
 
       // Clean file summarize_files succeeds & logs Claude token savings
       const okRes = await runLocalOffload({

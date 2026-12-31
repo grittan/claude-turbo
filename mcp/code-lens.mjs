@@ -39,7 +39,7 @@ import { buildDashboardSnapshot } from "../lib/usage-scanner.mjs";
 
 const SERVER_INFO = {
   name: "code-lens",
-  version: "1.8.1",
+  version: "1.8.2",
 };
 
 export const DASHBOARD_UI_URI = "ui://claude-turbo/dashboard";

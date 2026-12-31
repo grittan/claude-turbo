@@ -2,6 +2,17 @@
 
 All notable changes to **claude-turbo** are documented in this file.
 
+## [1.8.2] — 2026-12-30
+
+### Fixed
+- **Accurate 7-Day Weekly Reset Detection & Overnight Persistence (`lib/usage-scanner.mjs`)**:
+  - Separated 5-hour (`<=6h`) and 7-day (`<=7d`) sample freshness in `readDesktopPlanUsage()` so closing Claude Desktop overnight no longer discards Anthropic's official weekly `sd` percentage and falsely flashes 7-Day red (`100%`).
+  - Automatically detects the exact weekly reset timestamp (`sd` dropping `71% → 0%`), counts `sevenDayQuota.usedTokens` strictly from turns **since that weekly reset** (never mixing last week's already-reset tokens into this week), and displays the exact next weekly reset countdown (`sevenDayWindowStartMs + 7d`).
+  - Stopped auto-suggesting higher Max plans once a user has explicitly saved their plan (e.g. Claude Pro users with high 95%+ prompt-cache reuse).
+- **No Bogus Savings on Missing Offload Files (`lib/local-llm.mjs`)**: `summarize_files` now returns a clean `"File(s) not found"` notice immediately if none of the specified paths exist, instead of sending `NOT FOUND` text to Ollama and counting ~70 bogus saved tokens.
+
+---
+
 ## [1.8.1] — 2026-12-30
 
 ### Added
