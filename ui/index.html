@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>claude-turbo v1.7 — Token Usage &amp; Quota Cockpit</title>
+  <title>claude-turbo v1.9 — Token Usage &amp; Quota Cockpit</title>
   <style>
     :root {
       --bg: #0b0f17;
@@ -634,7 +634,7 @@
         <div>
           <div class="brand-row">
             <h1>claude-turbo</h1>
-            <span class="ver-pill">v1.8</span>
+            <span class="ver-pill">v1.9</span>
             <span class="grade-pill" id="effGradePill" data-tip-title="Efficiency Score" data-tip="Live score (0-100) combining Prompt Cache Reuse, Haiku Subagent Routing, Active Shields, and Context Hygiene.">A+ · 96/100</span>
           </div>
           <p>Live Token Usage, Remaining Quota, Burn Forecast &amp; Efficiency Cockpit</p>
@@ -955,11 +955,11 @@
             <div><strong>Read Guard</strong><small>Auto-outline huge files</small></div>
             <label class="switch"><input type="checkbox" id="togRead" /><span class="slider"></span></label>
           </div>
-          <div class="toggle-row" data-tip-title="Duplicate-Read Guard (v1.1)" data-tip="Detects when Claude re-reads the exact same unchanged file in one session and replaces the duplicate dump with a compact outline.">
+          <div class="toggle-row" data-tip-title="Duplicate-Read Guard" data-tip="Detects when Claude re-reads the exact same unchanged full file in one session (cleared on /compact) and replaces the duplicate dump with a compact outline.">
             <div><strong>Duplicate Guard</strong><small>Stop re-reading unchanged files</small></div>
             <label class="switch"><input type="checkbox" id="togDupRead" /><span class="slider"></span></label>
           </div>
-          <div class="toggle-row" data-tip-title="Unbounded Grep Guard (v1.1)" data-tip="Auto-injects head_limit=50 on unbounded Grep calls so giant regex matches never flood your context window.">
+          <div class="toggle-row" data-tip-title="Unbounded Grep Guard" data-tip="Auto-injects head_limit=50 on unbounded Grep calls so giant regex matches never flood your context window, while preserving your permission prompts.">
             <div><strong>Grep Guard</strong><small>Cap unbounded Grep dumps</small></div>
             <label class="switch"><input type="checkbox" id="togGrep" /><span class="slider"></span></label>
           </div>
@@ -975,15 +975,15 @@
             <div><strong>Auto-Orient</strong><small>Branch, stack &amp; learned cmds</small></div>
             <label class="switch"><input type="checkbox" id="togOrient" /><span class="slider"></span></label>
           </div>
-          <div class="toggle-row" data-tip-title="Secret &amp; Safety Guard (v1.3)" data-tip="Asks confirmation before reading .env/private keys, writing hardcoded API keys (AWS, GitHub, Anthropic, OpenAI, Stripe, PEM), or running destructive git/rm/curl-pipe commands.">
+          <div class="toggle-row" data-tip-title="Secret &amp; Safety Guard" data-tip="Asks confirmation before reading/grepping .env/private keys (including Bash &amp; PowerShell pipes), writing hardcoded API keys, or running destructive git/rm/curl-pipe commands.">
             <div><strong>🔒 Secret &amp; Safety Guard</strong><small>.env, API keys &amp; risky shell/git</small></div>
             <label class="switch"><input type="checkbox" id="togSecret" /><span class="slider"></span></label>
           </div>
-          <div class="toggle-row" data-tip-title="Auto-Open Inside Claude Browser (v1.6.2)" data-tip="Auto-starts the local server whenever Claude launches and instructs new Claude Desktop sessions to open http://127.0.0.1:4319 inside Claude's built-in Browser / Preview pane automatically.">
+          <div class="toggle-row" data-tip-title="Auto-Open Inside Claude Browser" data-tip="Auto-starts the local server whenever Claude launches and instructs new Claude Desktop sessions to open http://127.0.0.1:4319 inside Claude's built-in Browser / Preview pane automatically.">
             <div><strong>🌐 Auto-Open in Claude</strong><small>Load in Claude's browser on start</small></div>
             <label class="switch"><input type="checkbox" id="togAutoBrowser" /><span class="slider"></span></label>
           </div>
-          <div class="toggle-row" data-tip-title="Auto-Offload Heavy Tasks to Local/LAN LLM (v1.8)" data-tip="When your Local/LAN GPU worker is enabled, automatically routes multi-file summaries, saved logs, and boilerplate drafts to your local GPU for 0 Claude tokens (Secret Guard stays active).">
+          <div class="toggle-row" data-tip-title="Auto-Offload Heavy Tasks to Local/LAN LLM" data-tip="When your Local/LAN GPU worker is enabled, automatically routes multi-file summaries, saved logs, and boilerplate drafts to your local GPU for 0 Claude tokens (Secret Guard stays active).">
             <div><strong>🤖 Auto-Offload to LLM</strong><small>Auto-route heavy reads/logs/drafts</small></div>
             <label class="switch"><input type="checkbox" id="togAutoOffload" /><span class="slider"></span></label>
           </div>
@@ -1313,7 +1313,7 @@
   </div>
 
   <script>
-    const UI_VERSION = "1.8.2";
+    const UI_VERSION = "1.9.0";
     const CIRC = 2 * Math.PI * 44;
     const IS_MCP_APP = window.parent && window.parent !== window;
     let state = {
@@ -2206,7 +2206,7 @@
       const s = state.snapshot;
       if (!s) return;
       const md = [
-        `### ⚡ claude-turbo v1.7 Usage Snapshot`,
+        `### ⚡ claude-turbo v${UI_VERSION} Usage Snapshot`,
         `- **Mode & Score**: ${s.mode || "balanced"} · **${s.efficiencyScore?.grade || "A"} (${s.efficiencyScore?.score ?? 90}/100)**`,
         `- **Active Context**: ${Math.round(s.activeContext.remainingPercent)}% free (${fmtTok(s.activeContext.remainingTokens)} left${s.activeContext.estTurnsLeft != null ? `, ~${s.activeContext.estTurnsLeft} turns` : ""})`,
         `- **5-Hour Quota**: ${Math.round(s.quotas.fiveHour.remainingPercent)}% left (${s.burnRate?.message || ""})`,
@@ -3230,7 +3230,7 @@
         try {
           const initRes = await mcpSendRequest("ui/initialize", {
             protocolVersion: "2026-01-26",
-            appInfo: { name: "claude-turbo", version: "1.8.2" },
+            appInfo: { name: "claude-turbo", version: UI_VERSION },
             appCapabilities: {
               availableDisplayModes: ["inline", "fullscreen", "pip"],
             },

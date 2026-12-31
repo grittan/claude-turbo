@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// Local zero-dependency HTTP + Server-Sent Events (SSE) server for the claude-turbo v1.1
+// Local zero-dependency HTTP + Server-Sent Events (SSE) server for the claude-turbo
 // Token Usage & Quota Dashboard UI. Binds strictly to 127.0.0.1 for local-only privacy.
 
 import fs from "node:fs";
@@ -7,7 +7,7 @@ import http from "node:http";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { buildDemoBloatAudit, runBloatAudit } from "../lib/bloat-auditor.mjs";
-import { getStateDir, loadConfig, PLUGIN_ROOT } from "../lib/config.mjs";
+import { getStateDir, loadConfig, PLUGIN_ROOT, TURBO_VERSION } from "../lib/config.mjs";
 import {
   applyModeAction,
   buildDemoSnapshot,
@@ -179,7 +179,7 @@ export function startDashboardServer(options = {}) {
         sendJson(res, 200, {
           ok: true,
           service: "claude-turbo-ui",
-          version: "1.8.2",
+          version: TURBO_VERSION,
           port: actualPort,
         });
         return;
@@ -530,7 +530,7 @@ if (isMain) {
   const port = portArgIdx >= 0 ? Number(process.argv[portArgIdx + 1]) : Number(process.env.PORT || 4319);
   startDashboardServer({ port })
     .then(({ url }) => {
-      console.log(`⚡ claude-turbo v1.6 Dashboard running at ${url} (SSE live stream enabled)`);
+      console.log(`⚡ claude-turbo v${TURBO_VERSION} Dashboard running at ${url} (SSE live stream enabled)`);
       console.log(`   Press Ctrl+C to stop.`);
     })
     .catch((err) => {

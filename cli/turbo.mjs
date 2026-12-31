@@ -8,7 +8,7 @@ import path from "node:path";
 import { runBloatAudit } from "../lib/bloat-auditor.mjs";
 import { compressOutput } from "../lib/cmd-compress.mjs";
 import { buildRepoMap, extractOutline, findAndReadSymbols, formatOutline, readSymbolSlice } from "../lib/code-analyzer.mjs";
-import { PLUGIN_ROOT, estimateTokens, getStateDir, pruneStaleSessions, resetAllMetrics, rotateMetricsIfNeeded } from "../lib/config.mjs";
+import { PLUGIN_ROOT, TURBO_VERSION, estimateTokens, getStateDir, pruneStaleSessions, resetAllMetrics, rotateMetricsIfNeeded } from "../lib/config.mjs";
 import { applyModeAction, updateLocalLlmAction } from "../lib/dashboard-actions.mjs";
 import { runDoctorChecks } from "../lib/doctor.mjs";
 import { ensureDashboardRunning } from "../lib/ensure-dashboard.mjs";
@@ -22,8 +22,28 @@ import { startDashboardServer } from "../ui/server.mjs";
 
 const CLAUDE_MD_START = "<!-- claude-turbo:start -->";
 const CLAUDE_MD_END = "<!-- claude-turbo:end -->";
+const MANAGED_AGENT_MARKER = "<!-- claude-turbo:managed -->";
 const MANAGED_AGENTS = ["scout.md", "verifier.md", "reviewer.md"];
 const MANAGED_SKILLS = ["plan-first", "smart-debug", "handoff", "audit-diff", "turbo-stats", "turbo-browser"];
+
+function isManagedAgentContent(text) {
+  const s = String(text || "");
+  return s.includes(MANAGED_AGENT_MARKER) || s.includes("mcp__code-lens__query_log");
+}
+
+function getBackupDir(targets) {
+  return path.join(targets.claudeDir, ".claude-turbo-backups");
+}
+
+function pruneEmptyDirs(dirPath) {
+  try {
+    if (fs.existsSync(dirPath) && fs.readdirSync(dirPath).length === 0) {
+      fs.rmdirSync(dirPath);
+    }
+  } catch {
+    // ignore
+  }
+}
 
 function normSlash(p) {
   return p.replace(/\\/g, "/");
@@ -143,13 +163,13 @@ function buildResolvedHooks(installRoot = PLUGIN_ROOT) {
     ],
     PreToolUse: [
       {
-        matcher: "Read|Bash|Grep|Edit|Write",
+        matcher: "Read|Bash|PowerShell|Grep|Edit|Write",
         hooks: [{ type: "command", command: `node "${root}/hooks/pre-tool-guard.mjs"`, timeout: 10 }],
       },
     ],
     PostToolUse: [
       {
-        matcher: "Bash|Read|Grep|Edit|Write",
+        matcher: "Bash|PowerShell|Read|Grep|Edit|Write",
         hooks: [{ type: "command", command: `node "${root}/hooks/post-tool-monitor.mjs"`, timeout: 5 }],
       },
     ],
@@ -333,7 +353,19 @@ function cmdInstall(flags) {
     settings.hooks[eventName] = [...cleaned, ...entries];
   }
 
+  const backupDir = getBackupDir(targets);
+
   if (!flags["no-statusline"]) {
+    // Preserve any pre-existing user statusLine so uninstall can restore it cleanly
+    const prevSl = settings.statusLine;
+    const isPrevTurbo = typeof prevSl?.command === "string" && prevSl.command.includes("statusline.mjs");
+    if (prevSl && !isPrevTurbo) {
+      const slBackupPath = path.join(backupDir, "statusLine.json");
+      if (!fs.existsSync(slBackupPath) && !dryRun) {
+        writeJsonFile(slBackupPath, prevSl, dryRun);
+      }
+      actions.push(`Backed up pre-existing statusLine -> ${path.relative(targets.claudeDir, slBackupPath)}`);
+    }
     settings.statusLine = {
       type: "command",
       command: `node "${normSlash(effectiveRoot)}/hooks/statusline.mjs"`,
@@ -344,16 +376,31 @@ function cmdInstall(flags) {
   writeJsonFile(targets.settingsPath, settings, dryRun);
   actions.push(`Updated ${targets.settingsPath} (hooks, deny rules${flags["no-statusline"] ? "" : ", live statusLine"})${bakSettings ? ` [backup: ${path.basename(bakSettings)}]` : ""}`);
 
-  // 2. Copy agents & skills
+  // 2. Copy agents & skills (back up any pre-existing user-owned agent files before replacing)
+  const backedUpAgents = [];
   for (const agentFile of MANAGED_AGENTS) {
     const src = path.join(PLUGIN_ROOT, "agents", agentFile);
     const dst = path.join(targets.agentsDir, agentFile);
     if (!dryRun) {
       fs.mkdirSync(targets.agentsDir, { recursive: true });
+      if (fs.existsSync(dst)) {
+        const prevContent = fs.readFileSync(dst, "utf8");
+        if (!isManagedAgentContent(prevContent)) {
+          const agentBak = path.join(backupDir, "agents", agentFile);
+          if (!fs.existsSync(agentBak)) {
+            fs.mkdirSync(path.dirname(agentBak), { recursive: true });
+            fs.copyFileSync(dst, agentBak);
+          }
+          backedUpAgents.push(agentFile);
+        }
+      }
       fs.copyFileSync(src, dst);
     }
   }
-  actions.push(`Installed ${MANAGED_AGENTS.length} subagents -> ${targets.agentsDir}`);
+  actions.push(
+    `Installed ${MANAGED_AGENTS.length} subagents -> ${targets.agentsDir}` +
+      (backedUpAgents.length > 0 ? ` (backed up pre-existing: ${backedUpAgents.join(", ")})` : "")
+  );
 
   for (const skillName of MANAGED_SKILLS) {
     copyDirRecursive(path.join(PLUGIN_ROOT, "skills", skillName), path.join(targets.skillsDir, skillName), dryRun);
@@ -435,6 +482,8 @@ function cmdUninstall(flags) {
 
   console.log(`⚡ claude-turbo uninstall (${targets.mode}${dryRun ? " — DRY RUN" : ""})\n`);
 
+  const backupDir = getBackupDir(targets);
+
   if (fs.existsSync(targets.settingsPath)) {
     const settings = readJsonSafe(targets.settingsPath, {});
     const denyTemplate = readJsonSafe(path.join(PLUGIN_ROOT, "templates", "settings.deny.json"), {});
@@ -460,11 +509,26 @@ function cmdUninstall(flags) {
       }
       if (Object.keys(settings.hooks).length === 0) delete settings.hooks;
     }
+    let restoredStatusLine = false;
     if (settings.statusLine?.command && settings.statusLine.command.includes("statusline.mjs")) {
-      delete settings.statusLine;
+      const slBackupPath = path.join(backupDir, "statusLine.json");
+      if (fs.existsSync(slBackupPath)) {
+        try {
+          settings.statusLine = JSON.parse(fs.readFileSync(slBackupPath, "utf8"));
+          if (!dryRun) fs.unlinkSync(slBackupPath);
+          restoredStatusLine = true;
+        } catch {
+          delete settings.statusLine;
+        }
+      } else {
+        delete settings.statusLine;
+      }
     }
     writeJsonFile(targets.settingsPath, settings, dryRun);
-    console.log(`  ✓ Removed claude-turbo hooks, deny rules & statusLine from ${targets.settingsPath}`);
+    console.log(
+      `  ✓ Removed claude-turbo hooks & deny rules from ${targets.settingsPath}` +
+        (restoredStatusLine ? " (restored previous statusLine)" : " & removed statusLine")
+    );
   }
 
   if (fs.existsSync(targets.mcpPath)) {
@@ -498,10 +562,27 @@ function cmdUninstall(flags) {
 
   for (const agentFile of MANAGED_AGENTS) {
     const p = path.join(targets.agentsDir, agentFile);
-    if (fs.existsSync(p)) {
-      if (!dryRun) fs.unlinkSync(p);
-      console.log(`  ✓ Removed agent ${agentFile}`);
+    const agentBak = path.join(backupDir, "agents", agentFile);
+    if (fs.existsSync(agentBak)) {
+      if (!dryRun) {
+        fs.mkdirSync(targets.agentsDir, { recursive: true });
+        fs.copyFileSync(agentBak, p);
+        fs.unlinkSync(agentBak);
+      }
+      console.log(`  ✓ Restored pre-existing user agent ${agentFile}`);
+    } else if (fs.existsSync(p)) {
+      const content = fs.readFileSync(p, "utf8");
+      if (isManagedAgentContent(content)) {
+        if (!dryRun) fs.unlinkSync(p);
+        console.log(`  ✓ Removed agent ${agentFile}`);
+      } else {
+        console.log(`  ✓ Preserved user-owned agent ${agentFile}`);
+      }
     }
+  }
+  if (!dryRun) {
+    pruneEmptyDirs(path.join(backupDir, "agents"));
+    pruneEmptyDirs(backupDir);
   }
 
   for (const skillName of MANAGED_SKILLS) {
@@ -552,7 +633,7 @@ function cmdStats(flags) {
   const mb = snap.quotas.monthlyBudget;
   const eff = snap.efficiencyScore;
 
-  console.log(`⚡ claude-turbo v1.6 — Usage & Remaining Quota Summary${eff ? ` | Efficiency: ${eff.grade} (${eff.score}/100)` : ""}\n`);
+  console.log(`⚡ claude-turbo v${TURBO_VERSION} — Usage & Remaining Quota Summary${eff ? ` | Efficiency: ${eff.grade} (${eff.score}/100)` : ""}\n`);
   console.log(`Active Context : ${bar(ctx.usedPercent)} ${ctx.usedPercent}% used | ${fmtTok(ctx.remainingTokens)} / ${fmtTok(ctx.windowSize)} left${ctx.estTurnsLeft != null ? ` (~${ctx.estTurnsLeft} turns)` : ""} (${ctx.model})`);
   if (snap.promptCache) {
     const pc = snap.promptCache;
@@ -707,7 +788,7 @@ function cmdAudit(flags = {}) {
     console.log(JSON.stringify(rep, null, 2));
     return;
   }
-  console.log(`⚡ claude-turbo v1.6 Startup Context & Unused MCP Audit | Grade: ${rep.grade} (${rep.healthScore}/100)\n`);
+  console.log(`⚡ claude-turbo v${TURBO_VERSION} Startup Context & Unused MCP Audit | Grade: ${rep.grade} (${rep.healthScore}/100)\n`);
   console.log(`Fixed Startup Tax : ~${rep.baselineTokens.toLocaleString()} tokens loaded on EVERY turn`);
   console.log(
     `  Breakdown       : CLAUDE.md ${rep.breakdown.rules}t · MCP ${rep.breakdown.mcpServers}t · Skills ${rep.breakdown.skills}t · Agents ${rep.breakdown.agents}t · Cmds ${rep.breakdown.commands}t`

@@ -59,12 +59,14 @@ function loadSessionState(file) {
 
 function looksLikeBashFailure(payload, outStr) {
   if (payload.is_error === true) return true;
-  if (typeof payload.exit_code === "number" && payload.exit_code !== 0) return true;
+  if (typeof payload.exit_code === "number") return payload.exit_code !== 0;
   if (typeof payload.tool_response === "object" && payload.tool_response) {
     if (payload.tool_response.is_error === true || payload.tool_response.interrupted === true) return true;
-    if (typeof payload.tool_response.exitCode === "number" && payload.tool_response.exitCode !== 0) return true;
+    if (typeof payload.tool_response.exitCode === "number") return payload.tool_response.exitCode !== 0;
+    if (typeof payload.tool_response.exit_code === "number") return payload.tool_response.exit_code !== 0;
   }
-  return /(?:Command exited with code [1-9]|Exit code [1-9]|AssertionError|TypeError:|ReferenceError:|SyntaxError:|FAIL\s+|FAILED\s+|error TS\d+|Traceback \(most recent call last\))/i.test(
+  if (payload.is_error === false) return false;
+  return /(?:Command exited with code [1-9]|Exit code [1-9]|^FAIL\s+|^FAILED\s+|error TS\d+|Traceback \(most recent call last\))/im.test(
     outStr.slice(0, 4000)
   );
 }
@@ -116,8 +118,9 @@ async function main() {
       }
     }
 
-    // 2. Track consecutive Bash failures -> auto /smart-debug
-    if (autoOn && autoCfg.autoSmartDebug !== false && toolName === "Bash") {
+    // 2. Track consecutive Bash/PowerShell failures -> auto /smart-debug
+    const isShellTool = toolName === "Bash" || toolName === "PowerShell";
+    if (autoOn && autoCfg.autoSmartDebug !== false && isShellTool) {
       if (looksLikeBashFailure(payload, outStr)) {
         state.consecutiveFailures = (state.consecutiveFailures || 0) + 1;
         const failThreshold = autoCfg.debugAfterFailures ?? 2;
@@ -137,10 +140,11 @@ async function main() {
           recordVerifiedCommand(payload.cwd || process.cwd(), toolInput.command);
         }
       }
+      // Only trigger saved-log offload when cmd-wrap ACTUALLY emitted its exact saved-log marker!
       if (
         cfg.localLlm?.enabled &&
         cfg.localLlm?.autoOffload !== false &&
-        /saved to ~\/\.claude-turbo\/logs\/|query_log\b/i.test(outStr)
+        /\[full output saved:\s+cmd-[\w.-]+\.log\b/.test(outStr)
       ) {
         notes.push(
           `Auto-Offload (${cfg.localLlm.model || "local LLM"}): Full command log was saved locally — call mcp__code-lens__local_offload(task="analyze_log") to diagnose it on your LAN GPU for 0 Claude tokens.`

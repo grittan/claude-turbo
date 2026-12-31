@@ -2,6 +2,40 @@
 
 All notable changes to **claude-turbo** are documented in this file.
 
+## [1.9.0] — 2026-12-30
+
+### Security & Critical Bug Fixes (Full Code-Audit Hardening Release)
+- **Never Bypass User Permission Prompts on Rewritten Tool Calls (`hooks/pre-tool-guard.mjs`, `lib/cmd-compress.mjs`, `config.default.json`)**:
+  - Removed forced `permissionDecision: "allow"` from `handleBash`, `handleRead`, and `handleGrep` input rewrites (`updatedInput` now runs with `permissionDecision` omitted in default `"passthrough"` mode per Claude Code's PreToolUse specification, so Claude Code always evaluates your normal permission rules and prompts).
+  - Hardened `classifyCommand` with full tokenized `curl` flag auditing (rejecting `-d@.env`, `--json @.env`, `-XDELETE`, `-so out.sh`, `-F`, `-T`, `-o`, `-O`, `@file`, etc.), restricted `make`/`mvn`/`gradle` to safe build/test targets (rejecting `make deploy` / `make install`), and blocked write/exec flags across all `git` commands (`git show --output=x`, `git diff --ext-diff`, `git -c ...`).
+- **Allow Images & PDFs on `Read` + Project-Relative Build Filtering (`lib/ignore.mjs`)**:
+  - Added `VIEWABLE_MEDIA_EXTS` (`.png`, `.jpg`, `.jpeg`, `.gif`, `.webp`, `.bmp`, `.tiff`, `.pdf`) so Claude can always view images and PDFs with `Read` while text-search walkers still skip binary media.
+  - Restricted `build`, `dist`, and `target` directory matching strictly to paths **relative to the project root `cwd`** instead of matching ancestor folders anywhere in an absolute path.
+- **Accurate Function End-Line Parsing (`lib/code-analyzer.mjs`)**:
+  - Rewrote `findBraceBlockEnd` and `stitchSignature` to track parameter-list parentheses `(...)`, TypeScript generic constraints & inline object return types, and JS/TS regex literals (`/\{/`), fixing 44+ functions whose parameters contain `{}` (e.g. `options = {}`, destructured `({ a, b })`) — verified `0` cut-short functions across all 257 functions in this repository.
+- **Accurate Duplicate-Read Guard Across Compactions & Capped Reads (`hooks/pre-compact.mjs`, `hooks/pre-tool-guard.mjs`)**:
+  - `PreCompact` now clears per-session `*-reads.json` read history so post-compact Claude can re-read files cleanly instead of hitting stale 40-line caps.
+  - Large-file reads capped to 80 lines are no longer recorded as full reads in session history.
+- **Closed Secret Guard, PowerShell, `rm`, `git push -f`, and LAN-Only SSRF Gaps (`lib/secret-guard.mjs`, `hooks/pre-tool-guard.mjs`, `hooks/post-tool-monitor.mjs`, `hooks/hooks.json`, `cli/turbo.mjs`, `lib/local-llm.mjs`)**:
+  - Added `PowerShell` to `PreToolUse` and `PostToolUse` hook matchers and handlers.
+  - Added `Grep` sensitive-file/glob protection (`.env`, private keys) and full multi-segment shell read inspection catching piped/chained commands (`cat .env | head`, `Get-Content .env | Select-Object -First 5`, `curl -d@.env`, `< .env`).
+  - Tokenized `rm` flags in any order to deny `rm --recursive --force /` and ask confirmation on `rm -rf ~/Documents` (plus PowerShell `Remove-Item -Recurse` inside home/user dirs); widened `git push` guard to ask confirmation on plain `git push -f` while still allowing `--force-with-lease`.
+  - Fixed `isPrivateOrLocalHostname()` so IPv6 ULA/link-local prefix checks (`fc`/`fd`/`fe80`) apply **only** to colon-delimited IPv6 literals — blocking public domains like `https://fda.gov` while keeping `[fd00::1]:11434` allowed.
+
+### Accuracy, Reliability & Installer Improvements
+- **Honest Savings Telemetry & Concurrent-Safe `totals.json` (`hooks/pre-tool-guard.mjs`, `lib/config.mjs`)**:
+  - Stopped counting binary file bytes/4 as saved tokens and removed the flat `600`-token fabrication on `grep_capped` (`savedTokens: 0`).
+  - Added an exclusive lockfile (`totals.lock` via `openSync("wx")` with stale-lock recovery) and Windows-safe `atomicWriteFileSync` retries so 20+ concurrent hooks preserve 100% of increments without lost updates.
+- **Eliminated False Saved-Log & Failure Alerts (`hooks/post-tool-monitor.mjs`)**:
+  - Tightened Auto-Offload saved-log detection strictly to `cmd-wrap.mjs`'s exact `[full output saved: cmd-*.log` footer (never firing on output mentioning `query_log`).
+  - Respected explicit `exit_code === 0` / `is_error === false` and removed `TypeError:` from failure text heuristics so successful commands mentioning `TypeError:` never count as failures.
+- **Preserve Warnings in Passing Builds (`lib/cmd-compress.mjs`)**: `compressBuildOutput` now keeps up to 25 unique warning/deprecation lines ahead of the build tail instead of dropping earlier warnings via `.slice(-30)`.
+- **Safe Backup & Automatic Restore on Uninstall (`cli/turbo.mjs`, `agents/{scout,verifier,reviewer}.md`)**:
+  - Installer now backs up pre-existing user `scout.md`, `verifier.md`, `reviewer.md`, and `statusLine` into `<claudeDir>/.claude-turbo-backups/` before installing claude-turbo's managed files (`<!-- claude-turbo:managed -->`), and `uninstall` automatically restores all pre-existing backups cleanly (never deleting unbacked-up user-owned agents).
+- **Unified Single-Source Version (`TURBO_VERSION`)**: Every CLI command, MCP server, HTTP endpoint, hook banner, and UI header now reads `1.9.0` consistently.
+
+---
+
 ## [1.8.2] — 2026-12-30
 
 ### Fixed

@@ -24,7 +24,7 @@
   },
   "bashCompression": {
     "enabled": true,
-    "permissionDecision": "allow",
+    "permissionDecision": "passthrough",
     "maxOutputChars": 8000,
     "maxOutputLines": 150,
     "saveFullLogOnTruncate": true

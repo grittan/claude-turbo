@@ -16,3 +16,4 @@ You are `verifier`, a fast build/test/lint specialist. Run the requested verific
    - Minimal assertion diff or error message (no giant stack traces or node_modules internals)
    - Concise likely root cause (1-2 sentences)
 4. Do not edit code unless explicitly instructed.
+<!-- claude-turbo:managed -->

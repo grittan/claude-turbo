@@ -8,7 +8,7 @@ Pure Node.js (`>=18`) — works natively on **Windows, macOS, and Linux** with n
 
 ---
 
-## ✨ Everything `claude-turbo` Does (v1.8)
+## ✨ Everything `claude-turbo` Does (v1.9)
 
 ### 1. User-Friendly Live Cockpit, 1-Click Offload Workbench, Built-In Browser & Bloat Auditor
 - **🚀 1-Click Offload Workbench, 🤖 Auto-Offload & `Tokens Saved with Local LLM` KPI (`🚀 Offload` / Shortcut `F`, `🖥️ Local LLM` / Shortcut `O`, `node cli/turbo.mjs llm`)**: Click **`🚀 Offload`** right on the Dashboard toolbar to summarize bulky files, diagnose saved command logs, draft code/tests, or ask coding questions directly on your Local/LAN Ollama (`:11434`) or LM Studio (`:1234`) GPU for **0 Claude tokens** — then copy or send the compact brief straight into Claude. Enable **`🤖 Auto-Offload`** to automatically route multi-file summaries, saved command logs, and boilerplate drafts to your LAN GPU, and track exact savings live in the dedicated **`Tokens Saved with Local LLM`** KPI card and Mini-HUD counter (SSRF-safe LAN-only blocking cloud metadata `169.254.x.x` + unconditional Secret Guard across all prompts, files & logs). Includes **1-click setup buttons** right inside `🖥️ Local LLM`: **`⚡ Auto-Install on This PC`**, **`⬇ 2nd-PC Setup (.bat)`**, **`⬇ Mac/Linux (.sh)`**, **`🛡 LAN Firewall (.bat)`**, and **`📋 Copy Cmd`** with a curated VRAM-labeled coding model picker (`3B` for 4–6 GB VRAM up to `32B` for 24 GB VRAM).
@@ -37,9 +37,9 @@ Pure Node.js (`>=18`) — works natively on **Windows, macOS, and Linux** with n
 - `git_brief` — One-call lockfile-free git working tree summary + learned verification commands.
 
 ### 3. Automatic Token-Saving, Secret & Safety Hooks (Always Fail-Open)
-- **🔒 Secret & Credential Leak Guard (`PreToolUse` on `Read|Edit|Write|Bash`, `code-lens` & Local LLM)**: Politely asks confirmation before reading/modifying `.env`, private keys, `.claude/.credentials.json`, `.docker/config.json`, `.config/gh/hosts.yml`, `.git-credentials`, or system `~/.ssh`/`~/.aws` directories (while allowing `.env.example`), catches hardcoded live API keys (`AWS`, `Anthropic`, `OpenAI`, `GitHub`, `Stripe`, `Slack`, `Google AIza`, `PEM`) on `Edit`/`Write` and across ALL Local/LAN LLM offload payloads, blocks catastrophic `rm -rf /`, and asks confirmation on `git push --force main`, `git reset --hard`, `git clean -fd`, `curl | sh`, and `DROP TABLE`.
-- **Fast-Path Large-File & Duplicate-Read Guard**: Blocks lockfiles, minified bundles, and build artifacts; auto-outlines >400-line files (capped at 80-line preview + full outline); short-circuits unchanged duplicate re-reads via `statSync` + cached outlines without re-reading disk.
-- **Unbounded `Grep` Guard & Expanded `Bash` Compression**: Auto-caps unbounded `Grep` at `head_limit=50`, blocks standalone `cat` dumps of huge/noisy files, and compresses tests (`vitest`/`jest`/`pytest`/`playwright`/`cargo`/`go`/`flutter`/`swift`), `git diff`/`git show`/`git log`, `gh pr/issue/run`, `ls`/`dir`/`tree`, `docker`/`kubectl` logs & tables (collapsing repeated timestamped errors as `(×N)`), read-only `curl` GET JSON payloads, linters, package installs, builds, `cd <dir> && <cmd>`, and `2>&1`.
+- **🔒 Secret & Safety Guard (`PreToolUse` on `Read|Bash|PowerShell|Grep|Edit|Write`, `code-lens` & Local LLM)**: Politely asks confirmation before reading/grepping/modifying `.env`, private keys, `.claude/.credentials.json`, `.docker/config.json`, `.config/gh/hosts.yml`, `.git-credentials`, or system `~/.ssh`/`~/.aws` directories across `Read`, `Grep`, `Edit`, `Write`, `Bash`, and `PowerShell` (including piped commands like `cat .env | head`, `Get-Content .env`, and `curl -d@.env`, while allowing `.env.example`), catches hardcoded live API keys (`AWS`, `Anthropic`, `OpenAI`, `GitHub`, `Stripe`, `Slack`, `Google AIza`, `PEM`) on `Edit`/`Write` and across ALL Local/LAN LLM offload payloads, blocks catastrophic `rm -rf /` / `rm --recursive --force /`, and asks confirmation on `rm -rf ~/Documents`, `git push -f` / `--force` (allowing `--force-with-lease`), `git reset --hard`, `git clean -fd`, `curl | sh`, and `DROP TABLE`.
+- **Permission-Safe Fast-Path Large-File & Duplicate-Read Guard**: Blocks lockfiles, minified bundles, and project-relative `build`/`dist`/`target` artifacts while **always allowing images (`.png`/`.jpg`/`.webp`/etc.) and `.pdf` files**; auto-outlines >400-line files (capped at 80-line preview + full outline) **without bypassing your permission prompts**; only deduplicates previous full reads and automatically clears per-session read history on `PreCompact`.
+- **Permission-Safe Unbounded `Grep` Guard & Expanded `Bash` Compression**: Auto-caps unbounded `Grep` at `head_limit=50` without auto-approving or inflating savings counts, blocks standalone `cat`/`Get-Content` dumps of huge/noisy files, and compresses tests (`vitest`/`jest`/`pytest`/`playwright`/`cargo`/`go`/`flutter`/`swift`), `git diff`/`git show`/`git log` (rejecting `--output` / `-c` write flags), `gh pr/issue/run`, `ls`/`dir`/`tree`, `docker`/`kubectl` logs & tables, read-only `curl` GET JSON payloads (rejecting `-d`, `--json`, `-XDELETE`, `-so`, etc.), linters, package installs, safe builds (preserving earlier warnings while rejecting `make deploy`), `cd <dir> && <cmd>`, and `2>&1` — always preserving Claude Code's normal permission rules.
 - **Cross-Session Project Memory, Prompt Optimizer & Repo Generator**: Auto-learns verified working `test`/`lint`/`build` commands, frequently edited **Hot Files**, and custom architectural notes (`node cli/turbo.mjs remember "<note>"`), optimizes & secret-scans draft prompts locally (`node cli/turbo.mjs optimize "<prompt>"`), and generates lean per-repo `CLAUDE.md` files (`node cli/turbo.mjs init-project`).
 
 ### 4. Automatic Smart Workflows (Granular Controls + Always Asks Before `/clear`)
@@ -95,7 +95,7 @@ See remaining context, 5h/7d reset countdowns, and tokens saved right inside Cla
 
 ---
 
-## 📊 Measured Token Reduction Benchmark (v1.6.1)
+## 📊 Measured Token Reduction Benchmark (v1.9)
 
 Run `node cli/turbo.mjs benchmark` on any repo to measure your own savings across all 8 built-in scenarios:
 
@@ -120,7 +120,7 @@ Run `node cli/turbo.mjs benchmark` on any repo to measure your own savings acros
 ## 🚀 Quick Start
 
 ### Option 1 — One-Click Installer (Recommended)
-Download **`claude-turbo-v1.8.2.zip`** from the [Releases page](https://github.com/grittan/claude-turbo/releases), extract it anywhere, and run:
+Download **`claude-turbo-v1.9.0.zip`** from the [Releases page](https://github.com/grittan/claude-turbo/releases), extract it anywhere, and run:
 
 - **Windows**: Double-click **`install.bat`** *(auto-detects or offers 1-click `winget` install of Node.js 18+ LTS, **asks where you want to install** — defaults to `%LOCALAPPDATA%\claude-turbo` or press **`B`** to browse for any folder — copies the clean runtime there so you can delete the downloaded zip, installs globally for Claude Code + Claude Desktop, runs health check, optionally adds Desktop shortcuts, and launches the live dashboard)*.
 - **macOS / Linux**:

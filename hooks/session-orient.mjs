@@ -5,7 +5,7 @@
 import { execSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
-import { loadConfig, pruneStaleSessions } from "../lib/config.mjs";
+import { TURBO_VERSION, loadConfig, pruneStaleSessions } from "../lib/config.mjs";
 import { ensureDashboardRunning } from "../lib/ensure-dashboard.mjs";
 import { formatProjectMemoryLine, readProjectMemory } from "../lib/project-memory.mjs";
 
@@ -68,7 +68,7 @@ async function main() {
       await ensureDashboardRunning({ port: uiPort, waitMs: 1200 }).catch(() => {});
     }
 
-    const lines = [`[claude-turbo v1.7 | ${path.basename(cwd)}]`];
+    const lines = [`[claude-turbo v${TURBO_VERSION} | ${path.basename(cwd)}]`];
 
     // Single fast git call for both branch and dirty file count (2x faster SessionStart)
     const gitPorcelain = safeExec("git status -b --porcelain=v1", cwd);

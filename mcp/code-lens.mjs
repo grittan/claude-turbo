@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// code-lens v1.1: Zero-dependency local MCP stdio server for token-efficient code navigation,
+// code-lens: Zero-dependency local MCP stdio server for token-efficient code navigation,
 // impact/caller blast-radius analysis, AND an interactive MCP App (ui://claude-turbo/dashboard)
 // embedded inside Claude Desktop.
 
@@ -18,7 +18,7 @@ import {
   readSymbolSlice,
   smartSearch,
 } from "../lib/code-analyzer.mjs";
-import { PLUGIN_ROOT, estimateTokens, loadConfig, recordMetric } from "../lib/config.mjs";
+import { PLUGIN_ROOT, TURBO_VERSION, estimateTokens, loadConfig, recordMetric } from "../lib/config.mjs";
 import {
   applyModeAction,
   buildDemoSnapshot,
@@ -39,7 +39,7 @@ import { buildDashboardSnapshot } from "../lib/usage-scanner.mjs";
 
 const SERVER_INFO = {
   name: "code-lens",
-  version: "1.8.2",
+  version: TURBO_VERSION,
 };
 
 export const DASHBOARD_UI_URI = "ui://claude-turbo/dashboard";
