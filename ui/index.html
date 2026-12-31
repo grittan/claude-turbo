@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>claude-turbo v1.9 — Token Usage &amp; Quota Cockpit</title>
+  <title>claude-turbo v1.9.3 — Token Usage &amp; Quota Cockpit</title>
   <style>
     :root {
       --bg: #0b0f17;
@@ -634,7 +634,7 @@
         <div>
           <div class="brand-row">
             <h1>claude-turbo</h1>
-            <span class="ver-pill">v1.9</span>
+            <span class="ver-pill" id="verPill">v1.9.3</span>
             <span class="grade-pill" id="effGradePill" data-tip-title="Efficiency Score" data-tip="Live score (0-100) combining Prompt Cache Reuse, Haiku Subagent Routing, Active Shields, and Context Hygiene.">A+ · 96/100</span>
           </div>
           <p>Live Token Usage, Remaining Quota, Burn Forecast &amp; Efficiency Cockpit</p>
@@ -1561,6 +1561,10 @@
         } catch {}
       }
       state.snapshot = snap;
+      const liveVer = snap.version || UI_VERSION;
+      const verPillEl = document.getElementById("verPill");
+      if (verPillEl) verPillEl.textContent = `v${liveVer}`;
+      document.title = `claude-turbo v${liveVer} — Token Usage & Quota Cockpit`;
       document.getElementById("emptyBanner").classList.toggle("show", !snap.hasRealData && !state.demoMode);
 
       document.getElementById("liveDot").className = "dot" + (state.demoMode ? " demo" : "");

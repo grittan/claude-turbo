@@ -797,6 +797,7 @@ describe("usage-scanner & Web Dashboard UI server", () => {
       assert.match(htmlRes.headers.get("content-security-policy") || "", /frame-ancestors 'self' http:\/\/127\.0\.0\.1:\*/);
       const html = await htmlRes.text();
       assert.match(html, /What You Have Left Right Now/);
+      assert.match(html, /id="verPill">v1\.9\.3</);
 
       // Verify ensureDashboardRunning detects already-live server cleanly
       const ensured = await ensureDashboardRunning({ port, noSpawn: true });
