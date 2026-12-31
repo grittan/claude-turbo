@@ -2,6 +2,19 @@
 
 All notable changes to **claude-turbo** are documented in this file.
 
+## [1.10.4] — 2026-12-31
+
+### Fixed
+- **Never Drop Failure, Error, or Warning Lines Across Any `cmd-compress` Kind (`lib/cmd-compress.mjs`)**:
+  - Updated `compressBuildOutput`, `compressTestOutput`, `compressInstallOutput`, `compressListOutput`, `compressGitLog`, and the shared `applyBudget` enforcer to preserve failure, error, and warning lines from anywhere in the log regardless of exit code (fixing exit-0 `npm run build` / `./gradlew build` logs dropping middle `FAIL` and `ERROR` lines, as well as middle-log cuts across `test`, `install`, `lint`, `container-log`, `gh-cli`, `git-status`, `list`, `git-log`, `git-diff`, `container-list`, `json-fetch`, and `generic`).
+  - When there are too many failure/error or warning lines to fit within `maxLines` / `maxChars`, prioritizes failure/error lines ahead of warnings and explicitly reports the exact count of omitted failure/error and warning lines.
+- **Prevented Blank Answers from Thinking-Capable Ollama Models (`lib/local-llm.mjs`)**:
+  - Queries Ollama `/api/show` once per `(endpoint, model)` (cached in memory and in `ollama-model-caps.json` with a 24 h TTL) and sends `think: false` on `/api/chat` when `capabilities` includes `"thinking"` (fixing models like `qwen3.5:4b` exhausting `maxTokens` on reasoning tokens).
+  - Sends `keep_alive: "30m"` on Ollama `/api/chat` requests.
+  - Treats empty/whitespace model text as a failure (`ok: false`), credits `0` savings in `runLocalOffload`, and never retries an empty Ollama response through `/v1/chat/completions`.
+
+---
+
 ## [1.10.3] — 2026-12-31
 
 ### Fixed

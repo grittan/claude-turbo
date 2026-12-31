@@ -11,7 +11,7 @@ import { buildGitBrief, buildImpactMap, buildRepoMap, extractOutline, findAndRea
 import { PLUGIN_ROOT, readTotals } from "../lib/config.mjs";
 import { ensureDashboardRunning } from "../lib/ensure-dashboard.mjs";
 import { loadGitignoreMatcher, isNoisyFile } from "../lib/ignore.mjs";
-import { isPrivateOrLocalHostname, probeLocalLlm, runLocalOffload, validateLocalLlmEndpoint } from "../lib/local-llm.mjs";
+import { callLocalLlm, isPrivateOrLocalHostname, probeLocalLlm, runLocalOffload, validateLocalLlmEndpoint } from "../lib/local-llm.mjs";
 import { generateLanFirewallBat, generateUnixWorkerSh, generateWindowsWorkerBat, getCopyableOneLiner, getLanHostInfo, sanitizeOllamaModel } from "../lib/ollama-setup.mjs";
 import { listSavedLogs, querySavedLog, savePrivateCommandLog, summarizeLogErrors } from "../lib/log-search.mjs";
 import { redactSecrets } from "../lib/secret-guard.mjs";
@@ -801,7 +801,7 @@ describe("usage-scanner & Web Dashboard UI server", () => {
       assert.match(htmlRes.headers.get("content-security-policy") || "", /frame-ancestors 'self' http:\/\/127\.0\.0\.1:\*/);
       const html = await htmlRes.text();
       assert.match(html, /What You Have Left Right Now/);
-      assert.match(html, /id="verPill">v1\.10\.3</);
+      assert.match(html, /id="verPill">v1\.10\.4</);
 
       // Verify ensureDashboardRunning detects already-live server cleanly
       const ensured = await ensureDashboardRunning({ port, noSpawn: true });
@@ -811,7 +811,7 @@ describe("usage-scanner & Web Dashboard UI server", () => {
       const snapRes = await fetch(`${url}/api/snapshot`);
       const snap = await snapRes.json();
       assert.equal(snap.hasRealData, true);
-      assert.equal(snap.version, "1.10.3");
+      assert.equal(snap.version, "1.10.4");
       assert.equal(snap.mode, "balanced");
       assert.ok(snap.promptCache && typeof snap.promptCache.status === "string");
       assert.ok(snap.plainSummary && typeof snap.plainSummary.text === "string");
@@ -859,12 +859,12 @@ describe("usage-scanner & Web Dashboard UI server", () => {
       // Verify /api/doctor & /api/audit endpoints
       const docRes = await fetch(`${url}/api/doctor`);
       const doc = await docRes.json();
-      assert.equal(doc.version, "1.10.3");
+      assert.equal(doc.version, "1.10.4");
       assert.ok(Array.isArray(doc.checks) && doc.checks.length >= 6);
 
       const auditRes = await fetch(`${url}/api/audit?demo=1`);
       const auditBody = await auditRes.json();
-      assert.equal(auditBody.version, "1.10.3");
+      assert.equal(auditBody.version, "1.10.4");
       assert.ok(auditBody.baselineTokens > 0);
       assert.ok(Array.isArray(auditBody.recommendations) && auditBody.recommendations.length > 0);
 
@@ -1207,7 +1207,7 @@ describe("v1.6.0 features: Bloat Auditor, Prompt-Cache TTL, Saved-Log Query, Ext
     );
 
     const rep = runBloatAudit({ claudeDir: fakeClaude, homeDir: fakeHome, projectDir: projDir, includeDesktop: false });
-    assert.equal(rep.version, "1.10.3");
+    assert.equal(rep.version, "1.10.4");
     assert.ok(rep.baselineTokens > 1500, "should sum bloated CLAUDE.md + MCP servers + skills + agents");
     const lens = rep.mcpServers.find((m) => m.name === "code-lens");
     const jira = rep.mcpServers.find((m) => m.name === "dormant-jira");
@@ -4237,5 +4237,259 @@ describe("v1.10.3 fixes: long-line continuation loop & subagent context-report a
     assert.equal(rCli.status, 0, rCli.stderr);
     assert.match(rCli.stdout, /main avg 120\.0k/i);
     assert.match(rCli.stdout, /subagent avg 40\.0k/i);
+  });
+});
+
+describe("v1.10.4 fixes: preserve failures across all cmd-compress kinds & fix blank Ollama thinking answers", () => {
+  test("1. cmd-compress never drops failure, error, or warning lines from any position or command kind (any exitCode) and reports omitted counts on overflow", () => {
+    // 1a. Exact reported bug: 350-line `npm run build` and `./gradlew build` with exitCode 0
+    const buildLines = Array.from(
+      { length: 350 },
+      (_, i) => `12:${String(i % 60).padStart(2, "0")}:07 INFO module_${i % 97} loaded in ${(i * 13) % 90}ms`
+    );
+    buildLines[Math.floor(350 * 0.3)] = "FAIL tests/a.spec.js:217 expected 45 got 59";
+    buildLines[Math.floor(350 * 0.5)] = "WARNING: deprecated shader pipeline in Lighting.luau:14";
+    buildLines[Math.floor(350 * 0.7)] = "ERROR Vault.luau:93: nil Capacity";
+    buildLines.push("Tests: 2 failed, 298 passed");
+    const buildLog = buildLines.join("\n");
+
+    assert.equal(classifyCommand("npm run build").kind, "build");
+    assert.equal(classifyCommand("./gradlew build").kind, "build");
+
+    for (const exitCode of [0, 1]) {
+      const cBuild = compressOutput(buildLog, { kind: "build", exitCode, maxChars: 8000, maxLines: 150 });
+      assert.ok(cBuild.text.includes("FAIL tests/a.spec.js:217 expected 45 got 59"), `build exit=${exitCode} lost 30% FAIL`);
+      assert.ok(cBuild.text.includes("ERROR Vault.luau:93: nil Capacity"), `build exit=${exitCode} lost 70% ERROR`);
+      assert.ok(cBuild.text.includes("WARNING: deprecated shader pipeline"), `build exit=${exitCode} lost 50% WARNING`);
+    }
+
+    // 1b. Every command kind must preserve middle failure, error, and warning lines regardless of exitCode
+    // Put signals right in the 66%-80% danger zone where head-65%/tail-35% truncation previously sliced!
+    const mkLines = (n, maker) => {
+      const arr = Array.from({ length: n }, (_, i) => maker(i));
+      arr[Math.floor(n * 0.3)] = "FAIL src/midA.ts:101 assertion mismatch alpha";
+      arr[Math.floor(n * 0.72)] = "ERROR src/midB.ts:202 fatal crash beta";
+      arr[Math.floor(n * 0.78)] = "WARN src/midC.ts:303 deprecation gamma";
+      return arr.join("\n");
+    };
+
+    const kindLogs = [
+      { kind: "test", exitCode: 0, text: mkLines(260, (i) => `✓ test case #${i} ok (5ms)`) + "\nTests: 257 passed, 2 failed" },
+      { kind: "test", exitCode: 1, text: mkLines(260, (i) => `running step #${i} with unique trace id ${i}`) },
+      { kind: "install", exitCode: 0, text: mkLines(260, (i) => `added package-dep-${i}@1.0.${i} in 4ms`) },
+      { kind: "install", exitCode: 1, text: mkLines(260, (i) => `resolving package-dep-${i}@1.0.${i}`) },
+      { kind: "lint", exitCode: 0, text: mkLines(260, (i) => `src/file_${i}.ts:1:1 info rule-check-${i}`) },
+      { kind: "container-log", exitCode: 0, text: mkLines(260, (i) => `2026-12-31T12:00:${String(i % 60).padStart(2, "0")}Z [INFO] worker request #${i} 200 OK`) },
+      { kind: "gh-cli", exitCode: 0, text: mkLines(260, (i) => `#${i + 100}  OPEN  Feature item number ${i}  main`) },
+      { kind: "container-list", exitCode: 0, text: mkLines(260, (i) => `pod-worker-${i}   1/1   Running   0   ${i}m`) },
+      { kind: "git-status", exitCode: 0, text: mkLines(260, (i) => `\tmodified:   src/mod_${i}.js`) },
+      { kind: "json-fetch", exitCode: 0, text: mkLines(260, (i) => `record_${i}: value_${i}`) },
+      { kind: "generic", exitCode: 0, text: mkLines(260, (i) => `step ${i} completed cleanly`) },
+    ];
+
+    for (const k of kindLogs) {
+      const res = compressOutput(k.text, { kind: k.kind, exitCode: k.exitCode, maxChars: 6000, maxLines: 80 });
+      assert.ok(res.text.includes("FAIL src/midA.ts:101"), `${k.kind} (exit=${k.exitCode}) lost FAIL line`);
+      assert.ok(res.text.includes("ERROR src/midB.ts:202"), `${k.kind} (exit=${k.exitCode}) lost ERROR line`);
+      assert.ok(res.text.includes("WARN src/midC.ts:303"), `${k.kind} (exit=${k.exitCode}) lost WARN line`);
+    }
+
+    // 1c. `list` (ls -la) and `git-log` also keep error/warning lines mixed into long output
+    const lsWithErr = [
+      "total 1024",
+      "ls: cannot access '/restricted/secret': Permission denied",
+      "WARNING: broken symlink detected at ./old-link",
+      ...Array.from({ length: 120 }, (_, i) => `-rw-r--r-- 1 dev staff 1234 Dec 31 12:00 file_${String(i).padStart(3, "0")}.txt`),
+    ].join("\n");
+    const cLs = compressOutput(lsWithErr, { kind: "list", exitCode: 0, maxChars: 6000, maxLines: 80 });
+    assert.ok(cLs.text.includes("Permission denied"), "list must keep ls error lines");
+    assert.ok(cLs.text.includes("WARNING: broken symlink"), "list must keep warning lines");
+
+    const gitLogWithWarn = [
+      "warning: refname 'main' is ambiguous.",
+      "error: corrupt loose object 'abc1234'",
+      ...Array.from({ length: 60 }, (_, i) => `commit ${String(i).padStart(7, "a")}0000000\nAuthor: Dev <d@e.co>\nDate: Dec 31 12:00\n\n    chore: commit ${i}\n`),
+    ].join("\n");
+    const cGitLog = compressOutput(gitLogWithWarn, { kind: "git-log", exitCode: 0, maxChars: 6000, maxLines: 80 });
+    assert.ok(cGitLog.text.includes("warning: refname 'main' is ambiguous."), "git-log must keep git warning lines");
+    assert.ok(cGitLog.text.includes("error: corrupt loose object"), "git-log must keep git error lines");
+
+    const gitDiffWithWarn = [
+      "warning: in the working copy of 'src/a.js', LF will be replaced by CRLF",
+      "diff --git a/src/a.js b/src/a.js",
+      "@@ -1,3 +1,3 @@",
+      ...Array.from({ length: 160 }, (_, i) => `+export const line_${i} = ${i};`),
+    ].join("\n");
+    const cGitDiff = compressOutput(gitDiffWithWarn, { kind: "git-diff", exitCode: 0, maxChars: 3500, maxLines: 60 });
+    assert.ok(cGitDiff.text.includes("LF will be replaced by CRLF"), "git-diff must keep git warning lines");
+
+    // 1d. Too many failure/error/warning lines to fit -> explicitly states how many were left out!
+    const manyErrors = [
+      ...Array.from({ length: 90 }, (_, i) => `ERROR src/e_${i}.ts:${i + 1}: failure detail number ${i} ${"x".repeat(40)}`),
+      ...Array.from({ length: 90 }, (_, i) => `WARNING src/w_${i}.ts:${i + 1}: warning detail number ${i} ${"y".repeat(40)}`),
+    ].join("\n");
+    const cOverflow = compressOutput(manyErrors, { kind: "build", exitCode: 0, maxChars: 2400, maxLines: 35 });
+    assert.equal(cOverflow.omitted, true, "overflow must set omitted=true");
+    assert.match(
+      cOverflow.text,
+      /\d+\s+(?:extra\s+)?(?:failure\/error|error|warning).*(?:omitted|left out)/i,
+      `overflow must explicitly state how many failure/error/warning lines were left out; got:\n${cOverflow.text.slice(-300)}`
+    );
+  });
+
+  test("2. callLocalLlm sends think:false for thinking-capable Ollama models (cached /api/show), keep_alive '30m', fails on empty text without OpenAI retry, and credits 0 savings", async () => {
+    const stateDir = path.join(tmpRoot, "v1104-llm-state");
+    fs.mkdirSync(stateDir, { recursive: true });
+    const prevState = process.env.CLAUDE_TURBO_STATE_DIR;
+    process.env.CLAUDE_TURBO_STATE_DIR = stateDir;
+
+    let showCalls = 0;
+    let chatCalls = [];
+    let openaiCalls = [];
+    let chatMode = "normal";
+
+    const server = http.createServer((req, res) => {
+      const chunks = [];
+      req.on("data", (c) => chunks.push(c));
+      req.on("end", () => {
+        const rawBody = Buffer.concat(chunks).toString("utf8");
+        const body = rawBody ? JSON.parse(rawBody) : {};
+
+        if (req.url === "/api/show") {
+          showCalls++;
+          const m = String(body.model || body.name || "");
+          const caps = m.includes("qwen3.5") ? ["completion", "tools", "thinking"] : ["completion", "tools"];
+          res.writeHead(200, { "Content-Type": "application/json" });
+          res.end(JSON.stringify({ capabilities: caps }));
+          return;
+        }
+        if (req.url === "/api/chat") {
+          chatCalls.push(body);
+          res.writeHead(200, { "Content-Type": "application/json" });
+          if (chatMode === "empty") {
+            res.end(
+              JSON.stringify({
+                model: body.model,
+                message: { role: "assistant", content: "", thinking: "spent all 300 tokens thinking..." },
+                done: true,
+                done_reason: "length",
+              })
+            );
+            return;
+          }
+          res.end(
+            JSON.stringify({
+              model: body.model,
+              message: { role: "assistant", content: "FAIL tests/x.spec.js:88 expected 4 got 9" },
+              prompt_eval_count: 100,
+              eval_count: 18,
+            })
+          );
+          return;
+        }
+        if (req.url === "/v1/chat/completions") {
+          openaiCalls.push(body);
+          res.writeHead(200, { "Content-Type": "application/json" });
+          res.end(
+            JSON.stringify({
+              model: body.model,
+              choices: [{ message: { role: "assistant", content: chatMode === "openai_empty" ? "   " : "ok" } }],
+            })
+          );
+          return;
+        }
+        res.writeHead(404);
+        res.end();
+      });
+    });
+
+    await new Promise((r) => server.listen(0, "127.0.0.1", r));
+    const endpoint = `http://127.0.0.1:${server.address().port}`;
+
+    try {
+      // 2a. Thinking model (qwen3.5:4b): sends think:false + keep_alive:"30m", and caches /api/show check!
+      chatMode = "normal";
+      const r1 = await callLocalLlm({
+        system: "Be concise.",
+        prompt: "List failures",
+        model: "qwen3.5:4b",
+        maxTokens: 300,
+        cfgOverride: { enabled: true, provider: "auto", endpoint, model: "qwen3.5:4b" },
+      });
+      assert.equal(r1.ok, true);
+      assert.equal(r1.text, "FAIL tests/x.spec.js:88 expected 4 got 9");
+      assert.equal(showCalls, 1, "first call must query /api/show once");
+      assert.equal(chatCalls.length, 1);
+      assert.equal(chatCalls[0].think, false, "must send think:false for model with thinking capability");
+      assert.equal(chatCalls[0].keep_alive, "30m", "must send keep_alive:'30m'");
+      assert.equal(openaiCalls.length, 0);
+
+      // Second call to same model must reuse cached /api/show result (no second /api/show call!)
+      const r2 = await callLocalLlm({
+        system: "Be concise.",
+        prompt: "List failures again",
+        model: "qwen3.5:4b",
+        maxTokens: 300,
+        cfgOverride: { enabled: true, provider: "auto", endpoint, model: "qwen3.5:4b" },
+      });
+      assert.equal(r2.ok, true);
+      assert.equal(showCalls, 1, "/api/show capability check must be cached");
+      assert.equal(chatCalls[1].think, false);
+      assert.equal(chatCalls[1].keep_alive, "30m");
+
+      // 2b. Non-thinking model (qwen2.5-coder:7b): sends keep_alive:"30m" and omits think:false
+      const rNonThink = await callLocalLlm({
+        system: "Be concise.",
+        prompt: "Hello",
+        model: "qwen2.5-coder:7b",
+        maxTokens: 300,
+        cfgOverride: { enabled: true, provider: "auto", endpoint, model: "qwen2.5-coder:7b" },
+      });
+      assert.equal(rNonThink.ok, true);
+      assert.equal(showCalls, 2);
+      assert.equal(chatCalls[2].think, undefined, "must NOT send think:false when capabilities exclude thinking");
+      assert.equal(chatCalls[2].keep_alive, "30m");
+
+      // 2c. Empty text from Ollama /api/chat -> MUST return ok:false, MUST NOT retry /v1/chat/completions, and MUST credit 0 savings!
+      chatMode = "empty";
+      openaiCalls = [];
+      const rEmpty = await callLocalLlm({
+        system: "Be concise.",
+        prompt: "Trigger empty",
+        model: "qwen3.5:4b",
+        maxTokens: 300,
+        cfgOverride: { enabled: true, provider: "auto", endpoint, model: "qwen3.5:4b" },
+      });
+      assert.equal(rEmpty.ok, false, "empty content from Ollama must be treated as failure");
+      assert.equal(openaiCalls.length, 0, "must NOT retry empty Ollama response through OpenAI-compatible endpoint");
+
+      const beforeTotals = readTotals().totalSavedTokens;
+      const offEmpty = await runLocalOffload({
+        task: "ask",
+        prompt: "Summarize this long context",
+        context: "log line\n".repeat(400),
+        force: true,
+        cfgOverride: { enabled: true, provider: "auto", endpoint, model: "qwen3.5:4b" },
+      });
+      assert.equal(offEmpty.ok, false, "runLocalOffload must fail on empty model text");
+      assert.equal(openaiCalls.length, 0, "runLocalOffload must NOT retry through OpenAI endpoint");
+      assert.equal(readTotals().totalSavedTokens, beforeTotals, "empty response must credit 0 savings");
+
+      // 2d. Empty whitespace text on OpenAI-compatible endpoint -> also treated as failure!
+      chatMode = "openai_empty";
+      const rOpenEmpty = await callLocalLlm({
+        system: "Be concise.",
+        prompt: "Trigger openai empty",
+        model: "local-model",
+        maxTokens: 300,
+        cfgOverride: { enabled: true, provider: "lmstudio", endpoint, model: "local-model" },
+      });
+      assert.equal(rOpenEmpty.ok, false, "blank text on OpenAI-compatible endpoint must also fail");
+    } finally {
+      server.closeAllConnections?.();
+      await new Promise((r) => server.close(r));
+      if (prevState === undefined) delete process.env.CLAUDE_TURBO_STATE_DIR;
+      else process.env.CLAUDE_TURBO_STATE_DIR = prevState;
+    }
   });
 });
