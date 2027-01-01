@@ -66,6 +66,14 @@ Summarize up to 8 bulky files, diagnose saved command logs, draft code/tests, or
 Turn this PC or a second GPU computer on your LAN into a **0-Claude-token** Ollama or LM Studio offload worker with 1-click setup buttons (**`⚡ Auto-Install on This PC`**, downloadable **`⬇ 2nd-PC Setup (.bat)`** / **`⬇ Mac/Linux (.sh)`**, and **`📋 Copy Cmd`**), curated VRAM-labeled coding models, live connection testing, and strict LAN-only + Secret Guard protection.
 ![Local / LAN LLM Offload Worker Setup](assets/feature-local-llm.png)
 
+**Two models, picked automatically:** set a second, stronger model in `~/.claude-turbo/config.json` and bugs, reviews and drafts go to it, while summaries, logs and long input stay on the fast one. If it fails, the fast one answers.
+
+```json
+"localLlm": { "model": "qwen3.5:4b", "smartModel": "gemma4:26b-a4b-it-qat", "numCtx": 45056, "timeoutMs": 180000, "keepAlive": "24h" }
+```
+
+Use the same `numCtx` everywhere: Ollama reloads a model each time the size changes. A mixture-of-experts model can run partly on the CPU; allow a long `timeoutMs`, as loading one can take over a minute.
+
 ### Startup Context & Unused MCP Bloat Auditor (`🧹 Audit` / Shortcut `A`)
 Measure exact fixed tokens loaded on every turn across `CLAUDE.md`, skills, agents, and MCP servers, spot `[Unused 30d]` MCP servers from real local transcript calls, and copy a tailored `/compact focus` command — 100% read-only.
 ![Startup Context & Unused MCP Auditor](assets/feature-bloat-auditor.png)
@@ -125,7 +133,7 @@ Run `node cli/turbo.mjs benchmark` on any repo to measure your own savings acros
 ## 🚀 Quick Start
 
 ### Option 1 — One-Click Installer (Recommended)
-Download **`claude-turbo-v1.10.4.zip`** from the [Releases page](https://github.com/grittan/claude-turbo/releases), extract it anywhere, and run:
+Download **`claude-turbo-v1.12.0.zip`** from the [Releases page](https://github.com/grittan/claude-turbo/releases), extract it anywhere, and run:
 
 - **Windows**: Double-click **`install.bat`** *(auto-detects or offers 1-click `winget` install of Node.js 18+ LTS, **asks where you want to install** — defaults to `%LOCALAPPDATA%\claude-turbo` or press **`B`** to browse for any folder — copies the clean runtime there so you can delete the downloaded zip, installs globally for Claude Code + Claude Desktop, runs health check, optionally adds Desktop shortcuts, and launches the live dashboard)*.
 - **macOS / Linux**:

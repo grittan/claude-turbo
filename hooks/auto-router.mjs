@@ -4,6 +4,7 @@
 // (with mandatory ask-before-/clear) is genuinely appropriate.
 // Prints nothing (0 tokens) on normal short questions or follow-ups.
 
+import { isHardJob } from "../lib/model-router.mjs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { loadConfig } from "../lib/config.mjs";
@@ -182,6 +183,10 @@ export function analyzePromptForWorkflows(prompt, options = {}) {
     } else if (OFFLOAD_DRAFT_RX.test(text)) {
       hints.push(
         `Auto-Offload (${llm.model || "local LLM"}): Consider calling mcp__code-lens__local_offload(task="draft") to generate the first draft on the local/LAN GPU at 0 Claude tokens, then review/refine cleanly.`
+      );
+    } else if (llm.smartModel && llm.autoRoute !== false && isHardJob(text)) {
+      hints.push(
+        `Auto-Offload (${llm.smartModel}): For a first diagnosis or review of specific files, call mcp__code-lens__local_offload with files and a precise question (0 Claude tokens; the model is picked automatically), then verify its claims in the source.`
       );
     }
   }

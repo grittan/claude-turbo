@@ -2,6 +2,30 @@
 
 All notable changes to **claude-turbo** are documented in this file.
 
+## [1.12.0] — 2027-01-01
+
+Version 1.11.0 was never released; its automatic log offload is not part of this version.
+
+### Added
+- **Automatic Model Choice (`lib/model-router.mjs`, `lib/local-llm.mjs`)**: with `localLlm.smartModel` set, each `local_offload` job goes to the fast or the smart model.
+  - Smart: drafts, and questions about bugs, reviews or causes, up to 45,000 characters. Fast: summaries, plain log reading and longer input.
+  - A small easy question stays on the smart model while that one is loaded, because swapping takes longer than answering.
+  - If the smart model fails or answers empty, the fast model answers and the header says so. An explicit `model` is always used as given.
+  - Off by default (`smartModel: ""`). `autoRoute: false` turns it off without removing the name.
+- **Offload Hint for Diagnosis and Review (`hooks/auto-router.mjs`)**: shown only when a smart model is set.
+- **44k Context Option (`ui/index.html`)**.
+
+### Fixed
+- **Input No Longer Cut Without a Word (`lib/local-llm.mjs`)**: up to 90,000 characters were sent whatever the context size, and Ollama dropped what did not fit. The limit now follows `numCtx` (at most 180,000 characters), and the answer starts with `INCOMPLETE INPUT` and the files and lines concerned.
+
+### Changed
+- **Files Before the Question (`lib/local-llm.mjs`)**: Ollama reuses what it has already read, so a second question about the same files is answered without reading them again (118,000 characters: 31.9 s before, 0.9 s after).
+
+### Tests
+- `test/local-llm-budget.test.mjs` and `test/model-router.test.mjs` cover all of the above.
+
+---
+
 ## [1.10.4] — 2026-12-31
 
 ### Fixed

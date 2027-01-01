@@ -199,7 +199,7 @@ const TOOLS = [
   },
   {
     name: "local_offload",
-    description: "Offload bulky file summaries, saved-log triage, or boilerplate/test drafts to your configured local/LAN Ollama or LM Studio GPU (0 Claude tokens; secret-guarded).",
+    description: "Offload bulky file summaries, saved-log triage, or boilerplate/test drafts to your configured local/LAN Ollama or LM Studio GPU (0 Claude tokens; secret-guarded). The fast or smart model is picked automatically: also use it for a first diagnosis, code review or draft, and check its facts.",
     inputSchema: {
       type: "object",
       properties: {
@@ -208,7 +208,7 @@ const TOOLS = [
         files: { type: "array", items: { type: "string" }, description: "1-8 file paths for summarize_files." },
         log_file: { type: "string", description: "Optional cmd-*.log filename for analyze_log." },
         context: { type: "string", description: "Optional inline text for ask/draft." },
-        model: { type: "string", description: "Optional model override." },
+        model: { type: "string", description: "Optional override. Leave out: the right model is picked per job." },
       },
     },
   },
